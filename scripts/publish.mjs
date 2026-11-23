@@ -69,7 +69,7 @@ function runPubPublishDryRun(cwd) {
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   process.stdout.write(output);
   if (result.status === 0) return;
-  const warnings = Number(output.match(/Package has (\d+) warnings?\./)?.[1] ?? NaN);
+  const warnings = Number(output.match(/Package has (\d+) warnings?\b/)?.[1] ?? NaN);
   const dirtyGitOnly = warnings === 1 && /checked-in files? (?:is|are) modified in git/.test(output);
   if (dirtyGitOnly) {
     console.log("\nonly warning: the release edits are not committed yet (the release commit is step 5) — accepted");

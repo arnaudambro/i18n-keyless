@@ -162,7 +162,7 @@ One shared `fetchWithRetry` serves all four operations.
 | Not retried | every other status: 4xx other than 429, every 2xx other than 200, every 3xx other than 304. The call ends at once with `{ ok: false, error }`. |
 | Result on 200 | the parsed JSON body. When the response carries an `ETag` header its value is copied into the body as `etag`. |
 | Result on 304 | `{ ok: true, notModified: true }`. The body is not read. |
-| Result on failure | `{ ok: false, error }` where `error` is the status text when non-empty, else `HTTP <code>`, else the network error message, else `timeout`. |
+| Result on failure | `{ ok: false, error }` where `error` is, on a non-retried 4xx, the non-empty string `error` of the JSON body when there is one (the server's reason: `Translation context is too long …`); else the status text when non-empty, else `HTTP <code>`, else the network error message, else `timeout`. |
 | Never | throws. Never clears a stored dictionary. A body that fails to parse on a 200 counts as a failed attempt and is retried. |
 
 Vectors: `backoff.json`, `retry-decision.json`.
@@ -179,6 +179,9 @@ Every 200 body is an envelope:
 the client treats it like a transport failure (keeps its stored copy, logs). A non-empty
 `message` is informational: the SDK logs `console.warn("i18n-keyless: ", message)` and
 continues. A port MUST surface `message` the same way (a warning, not an error).
+A `POST /translate` answered `ok: false` (a refused key: section 4.1's limits) creates
+nothing, and the app shows the source text forever, so the SDK also warns with the key and
+the reason: `console.warn("i18n-keyless: translation refused for key", JSON.stringify(key), "-", error)`.
 
 Server facts (`api-express/src/controllers/translate.ts`): the official API never sends
 `ok: false` with a 200, and today always sends `message: ""`; the usage endpoint answers
@@ -239,10 +242,11 @@ Server-side rules (`api-express/src/controllers/translate.ts:552-564`,
 - `key`, `languages` and `primaryLanguage` are required; every language code MUST be one
   of the 48 codes or `cn` / `cz` (zod `wireLang`), else `400 Invalid request body`. The
   keys of `forceTemporary` follow the same rule.
-- An empty `key` is `400`. Limits: `key` 2000 characters, `context` 200, `namespace` 200
-  (`translate-key.ts:102-126`). A longer value is `400` with a descriptive `error`. Only the
-  `context` and `namespace` caps defend the unique index entry (`Translations_identity_key`
-  holds `source_hash`, not the text). The 2000 on `key` is a quality rule, and it is not a
+- An empty `key` is `400`. Limits: `key` 2000 characters, `context` 1000 bytes in UTF-8,
+  `namespace` 200 characters (`translation-row.ts:rowLimitsError`). A longer value is `400`
+  with a descriptive `error`; the key is not created, and the server never truncates (the
+  context is part of the row's identity). Only the `context` and `namespace` caps defend the
+  unique index entry (`Translations_identity_key` holds `source_hash`, not the text). The 2000 on `key` is a quality rule, and it is not a
   rule against long-form content: a client that translates a blog post sends one request per
   Markdown block — around 1000 characters each — with the Markdown kept inside the block and
   the same `context` (a one-sentence summary of the document) on every block of it. See

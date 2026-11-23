@@ -203,6 +203,32 @@ describe("translateKey", () => {
     expect(warn).toHaveBeenCalledWith("i18n-keyless: ", "quota almost reached");
   });
 
+  it("warns with the key and the server's reason when the key is refused", async () => {
+    // A 400 creates nothing: the app shows the source text forever. Before, the reason sat in
+    // `error`, the SDK only printed `message` (empty), and the refusal was silent.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(api, "fetchTranslation").mockResolvedValue({
+      ok: false,
+      error: "Translation context is too long (1200 bytes in UTF-8, max 1000).",
+    });
+    translateKey("Bonjour", makeStore(), { context: "c".repeat(1200) });
+    await flush();
+    expect(warn).toHaveBeenCalledWith(
+      "i18n-keyless: translation refused for key",
+      '"Bonjour"',
+      "-",
+      "Translation context is too long (1200 bytes in UTF-8, max 1000).",
+    );
+  });
+
+  it("does not warn on a successful translation", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(api, "fetchTranslation").mockResolvedValue(okResponse({}));
+    translateKey("Bonjour", makeStore());
+    await flush();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("queues the same text under different namespaces separately", async () => {
     const spy = vi.spyOn(api, "fetchTranslation").mockResolvedValue(okResponse({}));
     translateKey("Payer", makeStore(), { namespace: "checkout" });

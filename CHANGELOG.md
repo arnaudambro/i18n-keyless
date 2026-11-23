@@ -9,6 +9,23 @@ All notable changes to i18n-keyless are documented here. The npm packages
 This project follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [3.8.2]
+
+### Fixed
+
+- **A refused key is no longer silent.** When `POST /translate` answers `ok: false` (a 400:
+  a `context` over 1000 bytes in UTF-8, a key over 2000 characters, …), the key is never
+  created and the app shows the source text. The SDK now warns
+  `i18n-keyless: translation refused for key "<key>" - <reason>`. Before, it printed only
+  `message`, which the server leaves empty.
+- **The server's reason on a 4xx.** The transport returned the status text (`Bad Request`)
+  and dropped the JSON body; `error` is now the body's `error` when there is one.
+
+### Changed
+
+- `context` is documented on `TranslationOptions`: 1000 bytes in UTF-8 (the API raised its
+  cap from 200 characters), part of the key.
+
 ## [3.8.1]
 
 ### Changed

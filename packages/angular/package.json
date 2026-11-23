@@ -2,7 +2,7 @@
   "name": "i18n-keyless-angular",
   "description": "Keyless i18n for Angular 17+. Standalone, signals, Angular SSR.",
   "private": false,
-  "version": "3.8.1",
+  "version": "3.8.2",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -27,7 +27,7 @@
     "postpublish": "rm -rf ./dist && rm -f *.tgz"
   },
   "dependencies": {
-    "i18n-keyless-core": "3.8.1"
+    "i18n-keyless-core": "3.8.2"
   },
   "peerDependencies": {
     "@angular/common": ">=17.1.0",

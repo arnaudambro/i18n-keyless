@@ -267,6 +267,11 @@ export function translateKey(key: string, store: FetchTranslationParams, options
           if (response.message) {
             console.warn("i18n-keyless: ", response.message);
           }
+          // A refused key (400: context or key too long, …) is never created, so the app
+          // shows the source text forever. Say which key and why, or nobody ever finds out.
+          if (response && response.ok === false) {
+            console.warn("i18n-keyless: translation refused for key", JSON.stringify(key), "-", (response as { error?: string }).error || "no reason given");
+          }
         }
         translating[queueId] = false;
         return;

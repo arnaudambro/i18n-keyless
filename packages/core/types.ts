@@ -317,6 +317,10 @@ export type TranslationOptions = {
    * The context of the translation.
    * Useful for ambiguous translations, like "8 heures" in French could be "8 AM" or "8 hours".
    * You'll find it useful when it occurs to you, don't worry :)
+   *
+   * Max 1000 bytes in UTF-8 (~1000 Latin characters, ~330 CJK). A longer context is refused
+   * by the API (400, logged in the console) and the key is never translated. The context is
+   * part of the key: changing it creates a new translation.
    */
   context?: string;
   /**

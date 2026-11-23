@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.8.2
+
+- Version bump only: aligned with the npm packages (core logs a refused key).
+
 ## 3.8.1
 
 ### Changed

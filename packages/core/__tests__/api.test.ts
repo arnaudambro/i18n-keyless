@@ -28,6 +28,29 @@ describe("api", () => {
     });
   });
 
+  it.each(methods)("%s reports the reason from a 4xx JSON body, not the status text", async (method) => {
+    global.fetch = vi.fn().mockResolvedValue({
+      status: 400,
+      statusText: "Bad Request",
+      json: async () => ({ ok: false, error: "Translation context is too long", message: "" }),
+    }) as never;
+    await expect(api[method]("https://x.test", {})).resolves.toEqual({
+      ok: false,
+      error: "Translation context is too long",
+    });
+  });
+
+  it.each(methods)("%s falls back to the status text when a 4xx body has no reason", async (method) => {
+    global.fetch = vi.fn().mockResolvedValue({
+      status: 400,
+      statusText: "Bad Request",
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+    }) as never;
+    await expect(api[method]("https://x.test", {})).resolves.toEqual({ ok: false, error: "Bad Request" });
+  });
+
   it.each(methods)("%s turns a network failure into an ok:false result", async (method) => {
     global.fetch = vi.fn().mockRejectedValue(new Error("offline")) as never;
     await expect(api[method]("https://x.test", {})).resolves.toEqual({ ok: false, error: "offline" });

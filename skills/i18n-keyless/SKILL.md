@@ -234,7 +234,7 @@ by a sha256 of the source text. **Target 1000 characters per block**, 2000 is th
    markers). The translation preserves the syntax, so the formatting survives; render each
    block with `react-markdown` (or `react-native-markdown-display`).
 3. **Give every block of the post the same `context`: a very short summary of the post.**
-   One sentence, 200 characters maximum. A lone paragraph does not say what the article is
+   One sentence. A lone paragraph does not say what the article is
    about — the summary is what makes that paragraph translate correctly.
 4. **One `namespace` per post** (`blog:<slug>`), so a reader downloads only the post they open.
 5. **Never send a code fence, a URL or a front-matter key** to be translated.

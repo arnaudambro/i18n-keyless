@@ -30,6 +30,16 @@ export function httpErrorMessage(status: number, statusText?: string | null): st
   return statusText || `HTTP ${status}`;
 }
 
+/** The non-empty `error` string of a JSON error body, or null when there is none. Never throws. */
+async function bodyError(res: Response): Promise<string | null> {
+  try {
+    const json = await res.json();
+    return json && typeof json.error === "string" && json.error ? json.error : null;
+  } catch {
+    return null;
+  }
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function fetchWithRetry(url: string, options: RequestInit): Promise<any> {
@@ -49,8 +59,12 @@ async function fetchWithRetry(url: string, options: RequestInit): Promise<any> {
         return json;
       }
       lastError = httpErrorMessage(res.status, res.statusText);
-      // 4xx (except 429) is not transient: answer now, do not hammer the API.
-      if (!isRetryableStatus(res.status)) return { ok: false, error: lastError };
+      // 4xx (except 429) is not transient: answer now, do not hammer the API. A 400 carries
+      // its reason in the JSON body (`{ ok: false, error: "Translation context is too long…" }`):
+      // report that, not "Bad Request", or the developer never learns why a key is refused.
+      if (!isRetryableStatus(res.status)) {
+        return { ok: false, error: (await bodyError(res)) || lastError };
+      }
     } catch (err) {
       lastError = err instanceof Error ? (err.name === "AbortError" ? "timeout" : err.message) : String(err);
     } finally {

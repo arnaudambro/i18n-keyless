@@ -391,13 +391,13 @@ if (flag("skip-git") || dryRun) {
     console.log("working tree clean: nothing to commit");
   }
   if (tagExists) console.log(`tag ${tag} exists`);
-  else run("git", ["tag", tag]);
+  else run("git", ["tag", "-m", `Release ${version}`, tag]);
   // Go: the module lives in a subdirectory, so its version is the tag `ports/go/v<version>`
   // on this repository (the proxy reads it after the push).
   if (!flag("skip-go")) {
     const goTag = `ports/go/${tag}`;
     if (capture("git", ["rev-parse", "-q", "--verify", `refs/tags/${goTag}`]) !== null) console.log(`tag ${goTag} exists`);
-    else run("git", ["tag", goTag]);
+    else run("git", ["tag", "-m", `Release ${version}`, goTag]);
   }
 }
 

@@ -1123,6 +1123,7 @@ Generated from the site — run `npm run docs:sync` in `docs/` after adding a pa
 - getSupportedLanguages() — https://docs.i18n-keyless.com/docs/api/node/getSupportedLanguages
 - getSupportedLanguages() — https://docs.i18n-keyless.com/docs/api/react/getSupportedLanguages
 - getTranslation() — https://docs.i18n-keyless.com/docs/api/react/getTranslation
+- loadNamespace — https://docs.i18n-keyless.com/docs/api/node/loadNamespace
 - setCurrentLanguage() — https://docs.i18n-keyless.com/docs/api/react/setCurrentLanguage
 - useCurrentLanguage() — https://docs.i18n-keyless.com/docs/api/react/useCurrentLanguage
 - useI18nKeyless() — https://docs.i18n-keyless.com/docs/api/react/useI18nKeyless

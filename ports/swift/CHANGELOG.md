@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.9.0
+
+- Version bump only: aligned with the npm packages (lazy namespaces in the server SDKs, usage sent as a delta).
+
 ## 3.8.2
 
 - Version bump only: aligned with the npm packages (core logs a refused key).

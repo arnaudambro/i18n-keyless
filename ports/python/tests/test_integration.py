@@ -175,11 +175,11 @@ def test_the_refetch_follows_a_batch_of_misses() -> None:
         return None
 
     transport = FakeTransport(translation={"fr": "Bonjour", "en": "Hello"}, on_request=count)
-    client = make_client(transport)
-    client.t("Bonjour", "en", namespace="checkout")
+    client = make_client(transport, default_namespace="checkout")
+    client.t("Bonjour", "en")
     client.wait_idle(5)
     urls = [r.url for r in transport.gets()]
-    assert urls == [f"{API}/translate/?last_refresh=", f"{API}/translate/?last_refresh=&namespace=checkout"]
+    assert urls == [f"{API}/translate/?last_refresh=&namespace=checkout", f"{API}/translate/?last_refresh=&namespace=checkout"]
     assert client.translations("en", "checkout")["Bonjour"] == "Hello (edited)"
     assert client.pending_namespaces() == {}
 
@@ -224,10 +224,13 @@ def test_usage_is_recorded_per_call_and_flushed_on_a_debounce() -> None:
         "primaryLanguage": "fr",
         "translationsUsageByNamespace": {"default": {"Bonjour": today(), "8 heures__heure": today()}, "checkout": {"Payer": today()}},
     }
-    # Cumulative: a later flush carries everything again.
+    # Only the delta travels: a key already recorded today is not sent again.
     client.t("Bonjour", "es")
+    assert client.flush_usage() is None
+    client.t("Merci", "es")
     assert client.flush_usage() == {"ok": True, "error": "", "message": ""}
-    assert len(transport.posts("/translate/last-used-translations")) == 2
+    second = transport.posts("/translate/last-used-translations")[1]
+    assert json.loads(second.body or b"")["translationsUsageByNamespace"] == {"default": {"Merci": today()}}
 
 
 def test_the_usage_timer_is_a_daemon_thread() -> None:

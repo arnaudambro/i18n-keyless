@@ -29,8 +29,8 @@ func WithNamespace(namespace string) Option {
 }
 
 // WithUnpersistedNamespace marks the call's namespace as transient (one namespace per chat,
-// say): usage analytics are not recorded for it. This port keeps every dictionary in memory
-// anyway, so nothing else changes, exactly like the node SDK.
+// say): usage analytics are not recorded for it. Nothing else changes, exactly like the
+// node SDK: its dictionary is loaded and held (within Config.MaxNamespaces) like any other.
 func WithUnpersistedNamespace() Option {
 	return func(o *callOptions) { o.unpersisted = true }
 }

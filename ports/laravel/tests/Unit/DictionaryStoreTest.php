@@ -6,6 +6,7 @@ use I18nKeyless\Laravel\DictionaryStore;
 use I18nKeyless\Laravel\Miss;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Repository;
+use Illuminate\Support\Carbon;
 use PHPUnit\Framework\TestCase;
 
 final class DictionaryStoreTest extends TestCase
@@ -129,24 +130,37 @@ final class DictionaryStoreTest extends TestCase
         $this->assertTrue($this->store->claimMiss($miss));
     }
 
-    public function test_usage_map_merges_by_date_and_tracks_dirtiness(): void
+    protected function tearDown(): void
     {
-        $this->assertSame([], $this->store->usage());
-        $this->assertFalse($this->store->isUsageDirty());
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_usage_is_a_pending_delta_recorded_once_per_utc_day(): void
+    {
+        Carbon::setTestNow('2026-01-01 23:00:00', 'UTC');
+        $this->assertSame([], $this->store->pendingUsage());
 
         $this->cache->forever($this->store->usageKey(), 'garbage');
-        $this->assertSame([], $this->store->usage(), 'a malformed map reads as empty');
+        $this->assertSame([], $this->store->pendingUsage(), 'a malformed map reads as empty');
 
-        $this->assertTrue($this->store->mergeUsage(['default' => ['Bonjour' => '2026-01-01']]));
-        $this->assertTrue($this->store->isUsageDirty());
-        $this->store->clearUsageDirty();
-        $this->assertFalse($this->store->isUsageDirty());
+        $this->assertTrue($this->store->recordUsage(['default' => ['Bonjour' => '2026-01-01']]));
+        $this->assertSame(['default' => ['Bonjour' => '2026-01-01']], $this->store->pendingUsage());
 
-        $this->assertFalse($this->store->mergeUsage(['default' => ['Bonjour' => '2026-01-01']]), 'same date: nothing changed');
-        $this->assertFalse($this->store->isUsageDirty());
+        $taken = $this->store->takePendingUsage();
+        $this->assertSame(['default' => ['Bonjour' => '2026-01-01']], $taken);
+        $this->assertSame([], $this->store->pendingUsage(), 'taking empties the map');
+        $this->assertFalse($this->store->recordUsage(['default' => ['Bonjour' => '2026-01-01']]), 'already recorded today, even once sent');
+        $this->assertSame([], $this->store->pendingUsage());
 
-        $this->assertTrue($this->store->mergeUsage(['default' => ['Bonjour' => '2026-01-02'], 'checkout' => ['Payer' => '2026-01-02']]));
-        $this->assertSame(['default' => ['Bonjour' => '2026-01-02'], 'checkout' => ['Payer' => '2026-01-02']], $this->store->usage());
+        Carbon::setTestNow('2026-01-02 00:30:00', 'UTC');
+        $this->assertTrue($this->store->recordUsage(['default' => ['Bonjour' => '2026-01-02'], 'checkout' => ['Payer' => '2026-01-02']]));
+        // A failed POST of yesterday's entry never overwrites the newer date.
+        $this->store->restorePendingUsage(['default' => ['Bonjour' => '2026-01-01', 'Merci' => '2026-01-01']]);
+        $this->assertSame(
+            ['default' => ['Bonjour' => '2026-01-02', 'Merci' => '2026-01-01'], 'checkout' => ['Payer' => '2026-01-02']],
+            $this->store->pendingUsage()
+        );
     }
 
     public function test_the_usage_slot_is_claimed_once_per_10_seconds(): void

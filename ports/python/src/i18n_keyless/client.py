@@ -1,10 +1,12 @@
 """The translation client: the node SDK's behaviour (PROTOCOL.md, section 13) in Python.
 
-One in-memory store per (namespace, language), filled by ``GET /translate/`` at :meth:`I18nKeyless.init`,
-a synchronous :meth:`I18nKeyless.t` that POSTs a missing key on the spot (at most 30 in
-flight, concurrent misses of one key collapsed into one request), a bulk refetch of every
-namespace that missed once the queue drains, and usage analytics flushed on a 10 s
-debounce from a daemon thread.
+One in-memory store per (namespace, language). The default namespace is filled by
+``GET /translate/`` at :meth:`I18nKeyless.init`; every other namespace is loaded lazily, one
+language at a time, at its first miss (``GET /translate/<lang>?namespace=...``), and held in
+an LRU bounded by ``max_namespaces``. A synchronous :meth:`I18nKeyless.t` POSTs a key still
+missing on the spot (at most 30 in flight, concurrent misses of one key collapsed into one
+request), the default namespace is refetched once the queue drains, and the usage recorded
+since the last successful flush is sent on a 10 s debounce from a daemon thread.
 
 A request handler calls :meth:`t`: it never raises and falls back to the source text. A
 script or a build step calls :meth:`t_or_raise`: a failed request is an error there, not a
@@ -17,9 +19,10 @@ import copy
 import logging
 import os
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Union
 
 from .bundle import (
     BundleManifest,
@@ -54,8 +57,12 @@ log = logging.getLogger("i18n_keyless")
 
 #: At most this many ``POST /translate`` in flight at once, process-wide (the SDK queue).
 CONCURRENCY = 30
-#: Usage is POSTed at most once per window, cumulative, like the node SDK.
+#: Usage is POSTed at most once per window, like the node SDK: only the keys recorded since
+#: the last successful POST travel.
 USAGE_FLUSH_MS = 10_000
+#: How many lazily loaded namespaces are held in memory before the least recently used one
+#: is dropped (and loaded again at its next miss).
+DEFAULT_MAX_NAMESPACES = 1000
 
 # What a `handle_translate` / `get_all_translations_for_all_languages` /
 # `send_translations_usage` handler returns: the same envelopes the API sends.
@@ -115,6 +122,10 @@ class Config:
     retry_delays_ms: Sequence[int] = RETRY_DELAYS_MS
     concurrency: int = CONCURRENCY
     usage_flush_ms: int = USAGE_FLUSH_MS
+    #: How many namespaces other than the default one are held in memory. Past it, the least
+    #: recently used one is dropped with its ETags and loaded again at its next miss. The
+    #: default namespace is never dropped. A value below 1 means the default (1000).
+    max_namespaces: int = DEFAULT_MAX_NAMESPACES
     #: The HTTP transport. Tests script it; an app never needs to.
     transport: Optional[Transport] = None
 
@@ -156,6 +167,18 @@ class _Pending:
     error: Optional[BaseException] = None
 
 
+@dataclass
+class _NamespaceBucket:
+    """The lazily loaded dictionaries of one namespace other than the default one."""
+
+    #: The languages whose dictionary was fetched (or whose fetch failed: never retried).
+    loaded: Set[str] = field(default_factory=set)
+    #: language -> storage key -> text.
+    translations: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    #: language -> ETag, dropped with the bucket on eviction.
+    etags: Dict[str, str] = field(default_factory=dict)
+
+
 def _today() -> str:
     """The UTC calendar date, ``YYYY-MM-DD``: the value of a usage entry."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -187,7 +210,18 @@ class I18nKeyless:
         #: difference from the node store: the same source text may translate differently in
         #: two namespaces, and each namespace is fetched on its own.
         self._translations: Dict[str, Dict[str, Dict[str, str]]] = {}
+        #: The lazily loaded namespaces (every one but the default), in LRU order: a touched
+        #: bucket moves to the end, the first one is dropped past ``max_namespaces``.
+        self._buckets: "OrderedDict[str, _NamespaceBucket]" = OrderedDict()
+        #: In-flight dictionary loads, keyed ``namespace + "\0" + lang``.
+        self._namespace_loads: Dict[str, threading.Event] = {}
+        self._manifest: Optional[BundleManifest] = None
+        #: The usage recorded since the last successful flush (pending, not sent yet).
         self._usage: Dict[str, Dict[str, str]] = {}
+        #: The keys already recorded today, ``namespace + "\0" + storage key``: a hot key
+        #: enters the pending map once a day. Emptied when the UTC date changes.
+        self._usage_recorded_today: Set[str] = set()
+        self._usage_day = ""
         self._etags: Dict[str, str] = {}
         self._in_flight: Dict[str, _Pending] = {}
         self._active_posts = 0
@@ -237,6 +271,7 @@ class I18nKeyless:
                 transport=config.transport,
             )
             self._translations = {}
+            self._manifest = manifest
         if config.on_init:
             config.on_init(config.primary)
         if manifest is not None:
@@ -287,7 +322,12 @@ class I18nKeyless:
             self._config = None
             self.api = None
             self._translations = {}
+            self._buckets = OrderedDict()
+            self._namespace_loads = {}
+            self._manifest = None
             self._usage = {}
+            self._usage_recorded_today = set()
+            self._usage_day = ""
             self._etags = {}
             self._in_flight = {}
             self._active_posts = 0
@@ -331,7 +371,7 @@ class I18nKeyless:
         source_language = origin or config.primary
         if lang == source_language:
             return Lookup(key, None)
-        translation = self._translations.get(resolved_namespace, {}).get(lang, {}).get(storage_key) or ""
+        translation = self._lookup_stored(resolved_namespace, lang, storage_key)
         forced = bool(force_temporary and force_temporary.get(lang))
         if translation and not forced:
             return Lookup(translation, None)
@@ -442,10 +482,177 @@ class I18nKeyless:
             if verbose:
                 log.debug('i18n-keyless: "%s" resolved from the store in %s', storage_key, lang)
             return apply_replace(lookup.text, replace)
+        miss = lookup.miss
+        forced = bool(force_temporary and force_temporary.get(lang))
+        # First miss in this (namespace, language): download its whole dictionary once, then
+        # look again. Only a key the API does not have yet goes on to POST.
+        if not forced and self._can_load_lazily(miss.namespace, lang):
+            self._load_namespace_language(miss.namespace, lang)
+            loaded = self._lookup_stored(miss.namespace, lang, storage_key)
+            if loaded:
+                if verbose:
+                    log.debug('i18n-keyless: "%s" found after loading namespace %s in %s', storage_key, miss.namespace, lang)
+                return apply_replace(loaded, replace)
         if verbose:
             log.debug('i18n-keyless: "%s" missing in %s, translating now', storage_key, lang)
-        translated = self._translate_now(lookup.miss)
-        return apply_replace(translated.get(lang) or key, replace)
+        translated = self._translate_now(miss)
+        text = translated.get(lang)
+        if text and self._uses_buckets(miss.namespace):
+            # The shared POST cached only the languages the bucket already held; add the one
+            # this caller serves (another caller may have waited on the same POST in another).
+            self._cache_in_bucket(miss.namespace, lang, storage_key, text)
+        return apply_replace(text or key, replace)
+
+    # -- lazy namespaces ---------------------------------------------------------------
+
+    def _is_boot_namespace(self, namespace: str) -> bool:
+        """The namespace :meth:`init` loads. Never lazy, never evicted."""
+        config = self._config
+        return namespace == ((config.default_namespace if config else None) or DEFAULT_NAMESPACE)
+
+    def _api_mode(self) -> bool:
+        """True without custom handlers: the official service or a self-hosted ``api_url``."""
+        config = self._config
+        return config is not None and not config.handle_translate and not config.get_all_translations_for_all_languages
+
+    def _uses_buckets(self, namespace: str) -> bool:
+        """True when ``namespace`` is held in a lazily loaded, evictable bucket."""
+        return self._api_mode() and not self._is_boot_namespace(namespace)
+
+    def _is_lazy(self, namespace: str, lang: str) -> bool:
+        """True when ``(namespace, lang)`` is served by a lazy load (loaded or not)."""
+        return self._uses_buckets(namespace) and not bundle_covers(self._manifest, namespace, lang)
+
+    def _can_load_lazily(self, namespace: str, lang: str) -> bool:
+        with self._lock:
+            bucket = self._buckets.get(namespace)
+            return self._is_lazy(namespace, lang) and not (bucket is not None and lang in bucket.loaded)
+
+    def _max_namespaces(self) -> int:
+        configured = self._config.max_namespaces if self._config is not None else DEFAULT_MAX_NAMESPACES
+        return configured if isinstance(configured, int) and configured >= 1 else DEFAULT_MAX_NAMESPACES
+
+    def _touch_bucket(self, namespace: str, create: bool = False) -> Optional[_NamespaceBucket]:
+        """The bucket of a namespace (created when asked), marked most recently used.
+
+        Past ``max_namespaces`` the least recently used bucket is dropped, with its ETags.
+        Call with the lock held.
+        """
+        bucket = self._buckets.get(namespace)
+        if bucket is not None:
+            self._buckets.move_to_end(namespace)
+            return bucket
+        if not create:
+            return None
+        bucket = _NamespaceBucket()
+        self._buckets[namespace] = bucket
+        maximum = self._max_namespaces()
+        while len(self._buckets) > maximum:
+            self._buckets.popitem(last=False)
+        return bucket
+
+    def _lookup_stored(self, namespace: str, lang: str, storage_key: str) -> str:
+        """The stored text of a key: the namespace bucket first, then the boot / bundle store."""
+        with self._lock:
+            if not self._is_boot_namespace(namespace):
+                bucket = self._touch_bucket(namespace)
+                text = bucket.translations.get(lang, {}).get(storage_key) if bucket is not None else None
+                if text:
+                    return text
+            return self._translations.get(namespace, {}).get(lang, {}).get(storage_key) or ""
+
+    def _cache_in_bucket(self, namespace: str, lang: str, storage_key: str, text: str) -> None:
+        with self._lock:
+            bucket = self._touch_bucket(namespace, create=True)
+            assert bucket is not None
+            bucket.translations.setdefault(lang, {})[storage_key] = text
+
+    def _load_namespace_language(self, namespace: str, lang: str) -> None:
+        """Download the dictionary of ``(namespace, lang)`` into its bucket, once.
+
+        Concurrent callers wait on one request. A failed load marks the language as loaded
+        anyway: the misses of that namespace then POST one by one, so an API outage never
+        turns every miss into a GET plus a POST. Never raises.
+        """
+        load_id = f"{namespace}\0{lang}"
+        with self._lock:
+            in_flight = self._namespace_loads.get(load_id)
+            if in_flight is None:
+                done = threading.Event()
+                self._namespace_loads[load_id] = done
+                bucket = self._buckets.get(namespace)
+                etag = bucket.etags.get(lang) if bucket is not None else None
+            api = self.api
+        if in_flight is not None:
+            in_flight.wait()
+            return
+        try:
+            try:
+                if api is None:
+                    raise NotInitialized("i18n-keyless: init() has not been called")
+                response: Dict[str, Any] = api.fetch_dictionary(lang, namespace, etag, last_refresh="")
+            except Exception as error:  # noqa: BLE001 (a failed load falls back to the POST)
+                response = {"ok": False, "error": str(error)}
+            with self._lock:
+                bucket = self._touch_bucket(namespace, create=True)
+                assert bucket is not None
+                bucket.loaded.add(lang)
+                if response.get("notModified"):
+                    return
+                if not response.get("ok"):
+                    log.error('i18n-keyless: could not load namespace "%s" in "%s": %s', namespace, lang, response.get("error"))
+                    return
+                if response.get("etag"):
+                    bucket.etags[lang] = response["etag"]
+                if response.get("message"):
+                    log.warning("i18n-keyless: %s", response["message"])
+                data = response.get("data")
+                translations = data.get("translations") if isinstance(data, dict) else None
+                if isinstance(translations, dict):
+                    held = bucket.translations.setdefault(lang, {})
+                    held.update({k: v for k, v in translations.items() if isinstance(k, str) and isinstance(v, str)})
+        finally:
+            with self._lock:
+                self._namespace_loads.pop(load_id, None)
+            done.set()
+
+    def load_namespace(self, namespace: str, languages: Optional[Sequence[str]] = None) -> None:
+        """Load a namespace into memory ahead of time, so its first calls make no request.
+
+        - The default namespace: every language is fetched again (one ``GET /translate/``)
+          and merged, which also refreshes a long-running process with dashboard edits.
+        - Any other namespace: one ``GET /translate/<lang>?namespace=...`` per language, in
+          parallel. A language already in memory is revalidated with its ETag (a ``304``
+          keeps the data), so this also refreshes a namespace. By default every supported
+          language except the primary one (whose text is the key itself).
+
+        Never raises: a failed load is logged, and the misses of that namespace POST as before.
+        """
+        config = self._config
+        if config is None or self.api is None:
+            log.error("i18n-keyless: load_namespace() called before init()")
+            return
+        try:
+            if self._is_boot_namespace(namespace):
+                self._refetch(namespace)
+                return
+            wanted = list(languages) if languages is not None else [lang for lang in config.supported if lang != config.primary]
+            targets = [lang for lang in dict.fromkeys(wanted) if lang in AVAILABLE_LANGS and self._is_lazy(namespace, lang)]
+            threads = [
+                threading.Thread(target=self._load_namespace_language, args=(namespace, lang), name="i18n-keyless-load", daemon=True)
+                for lang in targets
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        except Exception as error:  # noqa: BLE001 (never raises, like the node SDK)
+            log.error('i18n-keyless: load_namespace("%s") failed: %s', namespace, error)
+
+    def loaded_namespaces(self) -> List[str]:
+        """The lazily loaded namespaces held in memory, least recently used first. For tests."""
+        with self._lock:
+            return list(self._buckets)
 
     # -- the translate-on-miss queue ---------------------------------------------------
 
@@ -470,8 +677,11 @@ class I18nKeyless:
                 if can_dedup:
                     self._in_flight[dedup_key] = pending
                 # Remember the namespace so the refetch that follows the batch fetches it,
-                # and only it. Last write wins for the `unpersisted` flag, like core.
-                self._namespaces_to_fetch[miss.namespace] = miss.unpersisted
+                # and only it. Last write wins for the `unpersisted` flag, like core. A lazily
+                # loaded namespace is not refetched: that GET would download all 48
+                # languages into memory, and the POST answer already holds the row.
+                if not self._uses_buckets(miss.namespace):
+                    self._namespaces_to_fetch[miss.namespace] = miss.unpersisted
                 self._active_posts += 1
         assert pending is not None
         if not owner:
@@ -523,7 +733,26 @@ class I18nKeyless:
             raise TranslationError(response.get("error") or f'i18n-keyless: API request failed for key "{miss.key}"')
         if response.get("message"):
             log.warning("i18n-keyless: %s", response["message"])
-        return self._cache_translation(miss.namespace, miss.storage_key, response)
+        return self._cache_post_answer(miss.namespace, miss.storage_key, response)
+
+    def _cache_post_answer(self, namespace: str, storage_key: str, response: Any) -> Dict[str, str]:
+        """Cache a ``POST /translate`` answer, and return every language it holds.
+
+        The default namespace keeps every language. Another namespace keeps only the
+        languages its bucket already loaded (the caller adds its own, see :meth:`_resolve`):
+        holding all 48 languages of every user-generated string is what made a process grow.
+        """
+        if not self._uses_buckets(namespace):
+            return self._cache_translation(namespace, storage_key, response)
+        translation = _known_languages_only(response.get("data", {}).get("translation") if isinstance(response, dict) else None)
+        with self._lock:
+            bucket = self._buckets.get(namespace)
+            if bucket is not None:
+                for lang in bucket.loaded:
+                    text = translation.get(lang)
+                    if text:
+                        bucket.translations.setdefault(lang, {})[storage_key] = text
+        return translation
 
     def _cache_translation(self, namespace: str, storage_key: str, response: Any) -> Dict[str, str]:
         """Merge the languages of a translate answer into the store, and return them."""
@@ -540,7 +769,9 @@ class I18nKeyless:
         """Refetch the namespaces that missed, on a daemon thread, once the queue drained.
 
         The answer of ``POST /translate`` already fills the store; the refetch brings the
-        cells the AI filled later and the edits made on the dashboard in the meantime.
+        cells the AI filled later and the edits made on the dashboard in the meantime. Only
+        the default namespace (and, with custom handlers, every namespace) is refetched: a
+        lazily loaded namespace is refreshed by :meth:`load_namespace` instead.
         """
         with self._lock:
             if self._refetch_thread is not None and self._refetch_thread.is_alive():
@@ -596,19 +827,24 @@ class I18nKeyless:
     # -- usage analytics ---------------------------------------------------------------
 
     def _record_usage(self, namespace: str, storage_key: str) -> None:
+        """Record the use of a key today, once per key per UTC day."""
         today = _today()
         with self._lock:
-            bucket = self._usage.setdefault(namespace, {})
-            if bucket.get(storage_key) == today:
+            if today != self._usage_day:
+                self._usage_recorded_today.clear()
+                self._usage_day = today
+            usage_id = f"{namespace}\0{storage_key}"
+            if usage_id in self._usage_recorded_today:
                 return
-            bucket[storage_key] = today
+            self._usage_recorded_today.add(usage_id)
+            self._usage.setdefault(namespace, {})[storage_key] = today
             self._schedule_usage_flush()
 
     def _schedule_usage_flush(self) -> None:
         """One POST per window, not one per newly-seen key.
 
-        A server rendering a page with hundreds of keys would otherwise POST the cumulative
-        map once per key, which is what rate limits the process. The timer is a daemon
+        A server rendering a page with hundreds of keys would otherwise POST the usage map
+        once per key, which is what rate limits the process. The timer is a daemon
         thread: analytics never keep a script or a serverless function alive.
         """
         if self._usage_timer is not None:
@@ -624,30 +860,53 @@ class I18nKeyless:
         self.flush_usage()
 
     def flush_usage(self) -> Optional[Dict[str, Any]]:
-        """Send the usage map now, ahead of the debounce. Call it before a script exits.
+        """Send the pending usage now, ahead of the debounce. Call it before a script exits.
 
-        The map is cumulative and never cleared (the node rule). Returns the API answer, or
-        ``None`` when nothing was sent.
+        Only the delta travels: the pending map is taken and replaced by an empty one, so a
+        key recorded while the POST is in flight waits for the next one. On failure (an
+        exception or ``ok: false``) the taken entries go back into the pending map, without
+        overwriting a newer date. Returns the API answer, or ``None`` when nothing was sent.
         """
         with self._lock:
             if self._usage_timer is not None:
                 self._usage_timer.cancel()
                 self._usage_timer = None
             config = self._config
-            if config is None or self.api is None or not self._usage:
+            api = self.api
+            if config is None or api is None or not self._usage:
                 return None
-            usage = copy.deepcopy(self._usage)
-        if config.send_translations_usage:
-            response = config.send_translations_usage(usage.get(DEFAULT_NAMESPACE, {}))
-        elif not config.api_key:
-            return None
-        else:
-            response = self.api.send_usage(config.primary, usage)
-        if isinstance(response, dict) and response.get("message"):
-            log.warning("i18n-keyless: %s", response["message"])
-        if isinstance(response, dict) and not response.get("ok"):
-            log.error("i18n-keyless: send translations usage error: %s", response.get("error"))
+            if not config.send_translations_usage and not config.api_key:
+                return None
+            usage = self._usage
+            self._usage = {}
+        sent = False
+        response: Any = None
+        try:
+            if config.send_translations_usage:
+                response = config.send_translations_usage(copy.deepcopy(usage.get(DEFAULT_NAMESPACE, {})))
+            else:
+                response = api.send_usage(config.primary, usage)
+            if isinstance(response, dict) and response.get("message"):
+                log.warning("i18n-keyless: %s", response["message"])
+            if isinstance(response, dict) and not response.get("ok"):
+                log.error("i18n-keyless: send translations usage error: %s", response.get("error"))
+            sent = isinstance(response, dict) and bool(response.get("ok"))
+        except Exception as error:  # noqa: BLE001 (analytics never fail the caller)
+            log.error("i18n-keyless: send translations usage error: %s", error)
+            response = None
+        finally:
+            if not sent:
+                self._restore_pending_usage(usage)
         return dict(response) if isinstance(response, dict) else None
+
+    def _restore_pending_usage(self, failed: Mapping[str, Mapping[str, str]]) -> None:
+        """Put the entries of a failed flush back, keeping a newer date recorded since."""
+        with self._lock:
+            for namespace, bucket in failed.items():
+                pending = self._usage.setdefault(namespace, {})
+                for storage_key, date in bucket.items():
+                    if not pending.get(storage_key) or pending[storage_key] < date:
+                        pending[storage_key] = date
 
     def pending_usage(self) -> Dict[str, Dict[str, str]]:
         """A copy of the usage map not yet confirmed by the API. For tests."""
@@ -662,4 +921,8 @@ class I18nKeyless:
     def translations(self, lang: str, namespace: str = DEFAULT_NAMESPACE) -> Dict[str, str]:
         """A copy of the dictionary held for one (namespace, language). For tests and debugging."""
         with self._lock:
-            return dict(self._translations.get(namespace, {}).get(lang, {}))
+            held = dict(self._translations.get(namespace, {}).get(lang, {}))
+            bucket = self._buckets.get(namespace)
+            if bucket is not None:
+                held.update(bucket.translations.get(lang, {}))
+            return held

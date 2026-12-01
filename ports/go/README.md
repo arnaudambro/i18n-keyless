@@ -36,15 +36,25 @@ in another language, run. Go >= 1.21, standard library only.
    semantics of the node SDK): the API answers with the stored row, every language of it is
    cached, and the caller receives the translation. Concurrent misses of one text collapse
    into one request; at most 30 requests are in flight at once.
-4. When a burst of misses settles, the namespaces that missed are fetched again in the
-   background (`GET /translate/?namespace=`), so the store also holds what other processes
-   translated meanwhile. The previous answer's `ETag` is replayed as `If-None-Match`: an
-   unchanged dictionary costs a bodyless `304`.
-5. `T` never fails: a failed request is logged and the source text is returned, with the
+4. Every other namespace is loaded lazily, one language at a time: the first miss of
+   `(namespace, lang)` downloads that dictionary once (`GET /translate/<lang>?namespace=`,
+   shared by concurrent callers), and only a string it lacks is POSTed. A failed load is not
+   retried: the misses of that namespace then POST one by one. These namespaces form an LRU
+   bounded by `MaxNamespaces`; a dropped one is loaded again at its next miss.
+   `client.LoadNamespace(ctx, "product-42", "en", "es")` loads (or revalidates, with its
+   `ETag`) ahead of time. Lazy loading is off with custom handlers and for a
+   `(namespace, lang)` the bundle covers.
+5. When a burst of misses in the default namespace settles, it is fetched again in the
+   background (`GET /translate/`), so the store also holds what other processes translated
+   meanwhile. The previous answer's `ETag` is replayed as `If-None-Match`: an unchanged
+   dictionary costs a bodyless `304`. A lazily loaded namespace is not refetched: its bucket
+   already holds the dictionary and the POST answer; `LoadNamespace` refreshes it.
+6. `T` never fails: a failed request is logged and the source text is returned, with the
    `replace` option applied. `Translate` is the same call with the error.
-6. Usage analytics, like the node SDK: the UTC date each string was last served is recorded
-   and the cumulative map is sent to `POST /translate/last-used-translations` at most once
-   every 10 s, from a background timer. `FlushUsage` sends it now (a script that exits);
+7. Usage analytics, like the node SDK: the UTC date each string was last served is recorded
+   once a day, and the keys recorded since the last successful send (the delta) go to
+   `POST /translate/last-used-translations` at most once every 10 s, from a background timer;
+   a failed send is retried with the next one. `FlushUsage` sends it now (a script that exits);
    `DisableUsage: true` switches it off.
 
 Every API call has a 10 s timeout and is retried twice with backoff (500 ms, 1500 ms) on a
@@ -61,6 +71,7 @@ panics, and a stored translation is never cleared by a failure.
 | `Languages.Supported` | required | Every language your app serves. A new string is translated into all of them at once, and the API stores the list as the project's languages (it replaces the previous one). |
 | `DefaultNamespace` | `default` | The namespace of calls that pass no `WithNamespace`. |
 | `BundlePath` | none | The directory of a precompiled bundle, see below. |
+| `MaxNamespaces` | `1000` | How many lazily loaded namespaces stay in memory (LRU). Values < 1 mean the default. |
 | `HTTPClient` | `http.DefaultClient` | Performs the requests. Timeouts are applied per attempt by the port. |
 | `Logger` | `log.Default()` | Receives the `i18n-keyless:` warnings. Any `Printf(format, v...)`. |
 | `Debug` | `false` | Logs every lookup and request. |
@@ -171,16 +182,17 @@ connection, not by a device id). No `unique_id` is ever sent. Go's `http.Client`
 
 ## Limitations
 
-- **One key space per language.** Dictionaries are flat: two namespaces sharing one source
-  text share one entry, like the node SDK.
+- **One key space per language for the default namespace** (and the bundle, and the
+  `HandleTranslate` answers): two of those namespaces sharing one source text share one
+  entry, like the node SDK. A lazily loaded namespace looks in its own bucket first, then
+  in that flat store.
 - **Misses are deduplicated by storage key and origin language**, not by source text alone
   (the SDK queue ignores the context): the caller needs the row of *its* context now.
 - **`forceTemporary` in the primary language is sent** (the node rule), where the client
   SDKs send nothing.
 - **An unknown language code renders the source text** with no request: the API translates
   into the configured list only, and asking would POST on every call.
-- **Usage analytics** count the strings this process served. The map is never cleared, so a
-  long-lived process sends a growing body every 10 s window in which something was served.
+- **Usage analytics** count the strings this process served: each key once per UTC day.
 
 ## Publishing
 

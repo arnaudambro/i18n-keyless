@@ -46,11 +46,12 @@ keys used to be. Rails 7.0 to 8.x, Ruby >= 3.1.
    damage every other client on the same key. One warning is logged per process.
 5. A dictionary older than `cache_ttl` is still served, then revalidated after the response
    with its `ETag` (`If-None-Match`): an unchanged dictionary costs a bodyless `304`.
-6. Usage analytics, like the node SDK: the date each string was last served is recorded and
-   the cumulative map is sent to `POST /translate/last-used-translations` after the response,
-   at most once every 10 s across all your processes (a lock in the cache). It feeds the
-   dashboard's "last used" column so unused strings can be pruned. A failed POST never
-   affects the response; the map waits in the cache for a later request.
+6. Usage analytics, like the node SDK: the date each string was last served is recorded once
+   per key per UTC day into a pending map in the cache, and only that delta is sent to
+   `POST /translate/last-used-translations` after the response, at most once every 10 s across
+   all your processes (a lock in the cache). A sent key is not sent again before the next UTC
+   day. It feeds the dashboard's "last used" column so unused strings can be pruned. A failed
+   POST never affects the response; its entries go back to the pending map for a later request.
    `I18N_KEYLESS_USAGE=false` switches it off.
 
 Every API call has a 10 s timeout and is retried twice with backoff (500 ms, 1500 ms) on a

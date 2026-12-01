@@ -209,7 +209,7 @@ describe("the translate POST", () => {
     const logged = log.mock.calls.map((c) => String(c[0])).join(" ");
     expect(logged).toContain("Fetching translation from API");
     expect(logged).toContain("API response received");
-    expect(logged).toContain("lastUsedAt");
+    expect(logged).toContain("recorded for today");
   });
 
   it("honours the debug flag on a handler that rejects", async () => {

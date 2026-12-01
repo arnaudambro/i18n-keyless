@@ -40,6 +40,9 @@ FastAPI lifespan). It loads every language in one request.
   string before calling `t()`: a formatted string is a new key on every call.
 - Ambiguous strings take a context: `t("8 hours", lang, context="duration")`. Stored as
   `8 hours__duration`, the same entry the other SDKs use. `namespace=` travels the same way.
+- A namespace other than the default one is loaded lazily, one language at its first miss
+  (one GET, then served from memory), held in an LRU of `max_namespaces` (1000). Call
+  `i18n.load_namespace("product-42")` to load it ahead of time or refresh it.
 - Plurals: one call per form with a `context` (`context="one"`, `context="other"`).
 - `t()` never raises: a failed request returns the source text and logs an error on the
   `i18n_keyless` logger. `t_or_raise()` raises `TranslationError` instead: use it in a
@@ -65,7 +68,7 @@ FastAPI lifespan). It loads every language in one request.
 
 `i18n.init(api_key, primary, supported, api_url=None, default_namespace=None, bundle_path=None,
 debug=False, on_init=None, handle_translate=None, get_all_translations_for_all_languages=None,
-send_translations_usage=None)`. Or `i18n.init(i18n.Config(...))`. Several projects in one
+send_translations_usage=None, max_namespaces=1000)`. Or `i18n.init(i18n.Config(...))`. Several projects in one
 process: `client = i18n.I18nKeyless(); client.init(config); client.t(...)`.
 
 Three network modes, in priority order: the custom handlers, then `api_url` (a self-hosted

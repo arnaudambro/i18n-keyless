@@ -10,6 +10,8 @@ import {
   AVAILABLE_LANGS,
   DEFAULT_NAMESPACE,
   I18nKeylessAllTranslationsResponse,
+  type I18nKeylessResponse,
+  buildDictionaryUrl,
   api,
   identityHeaders,
   setSdkRuntime,
@@ -17,7 +19,7 @@ import {
   bundleNamespaces,
   loadBundleSeed
 } from "i18n-keyless-core";
-import { I18nKeylessNodeConfig, I18nKeylessNodeStore } from "./types.ts";
+import { I18nKeylessNodeConfig, I18nKeylessNodeStore, Translations } from "./types.ts";
 import packageJson from "./package.json" with { type: "json" };
 import { I18nKeylessTranslationsUsageRequestBody, SendTranslationsUsageFunction } from "i18n-keyless-core/types";
 
@@ -137,14 +139,19 @@ export async function sendTranslationsUsageToI18nKeyless(): Promise<{ ok: boolea
     console.error("i18n-keyless: No config found");
     return;
   }
+  // Only the delta travels: the pending map is taken now and replaced by an empty one, so a
+  // key recorded while this POST is in flight waits for the next one. On failure the taken
+  // entries go back (see `restorePendingUsage`), so nothing is lost.
   const translationsUsageByNamespace = store.translationsUsageByNamespace;
   if (Object.keys(translationsUsageByNamespace).length === 0) {
     return;
   }
+  store.translationsUsageByNamespace = {};
   const requestBody: I18nKeylessTranslationsUsageRequestBody = {
     primaryLanguage: config.languages.primary,
     translationsUsageByNamespace
   };
+  let sent = false;
   try {
     const response = config.sendTranslationsUsage
       ? await config.sendTranslationsUsage(translationsUsageByNamespace.default ?? {})
@@ -169,11 +176,56 @@ export async function sendTranslationsUsageToI18nKeyless(): Promise<{ ok: boolea
     if (response.message) {
       console.warn("i18n-keyless: ", response.message);
     }
+    sent = !!response?.ok;
 
     return response;
   } catch (error) {
     console.error("i18n-keyless: send translations usage error:", error);
+  } finally {
+    if (!sent) {
+      restorePendingUsage(translationsUsageByNamespace);
+    }
   }
+}
+
+/**
+ * Puts the entries of a failed usage POST back into the pending map, without overwriting a
+ * date recorded since (a newer date for the same key is the one to send).
+ */
+function restorePendingUsage(failed: Record<string, Record<string, string>>) {
+  for (const [namespace, bucket] of Object.entries(failed)) {
+    const pending = (store.translationsUsageByNamespace[namespace] ??= {});
+    for (const [key, date] of Object.entries(bucket)) {
+      if (!pending[key] || pending[key] < date) {
+        pending[key] = date;
+      }
+    }
+  }
+}
+
+/**
+ * The keys already recorded today, `namespace + "\0" + storageKey`. Only one date per key per
+ * day is worth sending, and this set is what stops a hot key from re-entering the pending map
+ * on every call. It is emptied when the UTC day changes, so it never holds more than one
+ * day of keys.
+ */
+const usageRecordedToday = new Set<string>();
+let usageRecordedDay = "";
+
+/** Records the use of a key today. Returns true when it is new for today (so a flush is due). */
+function recordUsage(namespace: string, storageKey: string): boolean {
+  const today = new Date().toISOString().split("T")[0];
+  if (today !== usageRecordedDay) {
+    usageRecordedToday.clear();
+    usageRecordedDay = today;
+  }
+  const id = `${namespace}\u0000${storageKey}`;
+  if (usageRecordedToday.has(id)) {
+    return false;
+  }
+  usageRecordedToday.add(id);
+  (store.translationsUsageByNamespace[namespace] ??= {})[storageKey] = today;
+  return true;
 }
 
 /**
@@ -202,10 +254,9 @@ function knownLanguagesOnly(
 }
 
 /**
- * Merges a translation into the in-memory store for every language the API returned.
- *
- * The store is flat (one map per language, no namespace dimension), like the bulk fetch that
- * feeds it at init: two namespaces sharing the exact same source text share one cache entry.
+ * Merges a translation into the flat store (`defaultNamespace`, the bundle, `handleTranslate`)
+ * for every language the API returned. Two namespaces of the flat store sharing the exact same
+ * source text share one cache entry.
  */
 function cacheTranslation(translationKey: string, translationByLang?: Partial<Record<Lang, string>>) {
   const normalized = knownLanguagesOnly(translationByLang);
@@ -215,11 +266,229 @@ function cacheTranslation(translationKey: string, translationByLang?: Partial<Re
   }
 }
 
+/*
+ * Lazy namespaces.
+ *
+ * `init` loads `defaultNamespace` only. Every other namespace (one per product, per user,
+ * per discussion: thousands of them) used to cost one awaited `POST /translate` per string,
+ * per process — after every restart or deploy — and to stay in memory forever.
+ *
+ * Now each of them gets a bucket, loaded one language at a time: the first miss of
+ * `(namespace, lang)` downloads that dictionary once (`GET /translate/<lang>?namespace=…`,
+ * deduplicated while in flight) and later calls are served from memory. Only the languages
+ * actually served are held. The buckets form an LRU bounded by `maxNamespaces`: the least
+ * recently used one is dropped with its ETags, and downloaded again at its next miss.
+ */
+
+export const DEFAULT_MAX_NAMESPACES = 1000;
+
+type NamespaceBucket = {
+  /** The languages whose dictionary was fetched (or whose fetch failed: never retried). */
+  loaded: Set<Lang>;
+  translations: Partial<Record<Lang, Translations>>;
+  etags: Partial<Record<Lang, string>>;
+};
+
+/** Insertion order is the LRU order: a touched bucket is moved to the end. */
+const namespaceBuckets = new Map<string, NamespaceBucket>();
+/** In-flight dictionary loads, keyed `namespace + "\0" + lang`. */
+const namespaceLoads = new Map<string, Promise<void>>();
+
+/** The namespace `init` loads into the flat store. Never lazy, never evicted. */
+function isBootNamespace(namespace: string): boolean {
+  return namespace === (store.config.defaultNamespace || DEFAULT_NAMESPACE);
+}
+
+function maxNamespaces(): number {
+  const max = store.config.maxNamespaces;
+  return typeof max === "number" && max >= 1 ? max : DEFAULT_MAX_NAMESPACES;
+}
+
+/** Returns the bucket of a namespace (creating it when asked) and marks it most recently used. */
+function touchBucket(namespace: string, create: true): NamespaceBucket;
+function touchBucket(namespace: string, create?: false): NamespaceBucket | undefined;
+function touchBucket(namespace: string, create = false): NamespaceBucket | undefined {
+  let bucket = namespaceBuckets.get(namespace);
+  if (bucket) {
+    namespaceBuckets.delete(namespace);
+  } else if (create) {
+    bucket = { loaded: new Set(), translations: {}, etags: {} };
+  } else {
+    return undefined;
+  }
+  namespaceBuckets.set(namespace, bucket);
+  const max = maxNamespaces();
+  while (namespaceBuckets.size > max) {
+    const oldest = namespaceBuckets.keys().next().value as string;
+    namespaceBuckets.delete(oldest);
+  }
+  return bucket;
+}
+
+/**
+ * The stored translation of a key: the namespace bucket first, then the flat store (which
+ * holds `defaultNamespace`, the bundle and the `handleTranslate` answers).
+ */
+function lookupStored(namespace: string, lang: Lang, translationKey: string): string | undefined {
+  if (!isBootNamespace(namespace)) {
+    const fromBucket = touchBucket(namespace)?.translations[lang]?.[translationKey];
+    if (fromBucket) {
+      return fromBucket;
+    }
+  }
+  return store.translations[lang]?.[translationKey];
+}
+
+/** Caches one translation in a namespace bucket. */
+function cacheInBucket(namespace: string, lang: Lang, translationKey: string, text: string) {
+  const bucket = touchBucket(namespace, true);
+  (bucket.translations[lang] ??= {})[translationKey] = text;
+}
+
+/**
+ * Caches a `POST /translate` answer: into the flat store for `defaultNamespace`, otherwise
+ * into the namespace bucket for the languages that bucket already holds (the caller adds
+ * its own language: see `awaitForTranslationFn`). Holding all 48 languages of every
+ * user-generated string is what made the process grow.
+ */
+function cachePostAnswer(namespace: string, translationKey: string, translationByLang?: Partial<Record<Lang, string>>) {
+  if (isBootNamespace(namespace)) {
+    cacheTranslation(translationKey, translationByLang);
+    return;
+  }
+  const bucket = namespaceBuckets.get(namespace);
+  if (!bucket) {
+    return;
+  }
+  const normalized = knownLanguagesOnly(translationByLang);
+  for (const lang of bucket.loaded) {
+    const text = normalized[lang];
+    if (text) {
+      (bucket.translations[lang] ??= {})[translationKey] = text;
+    }
+  }
+}
+
+/**
+ * True when a miss of `(namespace, lang)` should load that dictionary before it POSTs: the
+ * official or self-hosted API (not custom handlers), a namespace other than
+ * `defaultNamespace`, not covered by the precompiled bundle, and not loaded yet.
+ */
+function canLoadLazily(namespace: string, lang: Lang): boolean {
+  return isLazyNamespace(namespace, lang) && !namespaceBuckets.get(namespace)?.loaded.has(lang);
+}
+
+/** True when `(namespace, lang)` is served by a lazily loaded bucket at all (loaded or not). */
+function isLazyNamespace(namespace: string, lang: Lang): boolean {
+  const config = store.config;
+  if (!config.API_KEY || config.handleTranslate || config.getAllTranslationsForAllLanguages) {
+    return false;
+  }
+  return !isBootNamespace(namespace) && !bundleCovers(config.bundle?.manifest, namespace, lang);
+}
+
+/**
+ * Downloads the dictionary of `(namespace, lang)` into its bucket, once: concurrent callers
+ * share one request. A failed load marks the language as loaded anyway — the misses of that
+ * namespace then POST one by one, as before — so an API outage never turns every miss into
+ * a GET plus a POST.
+ */
+function loadNamespaceLanguage(namespace: string, lang: Lang): Promise<void> {
+  const loadId = `${namespace}\u0000${lang}`;
+  const inFlight = namespaceLoads.get(loadId);
+  if (inFlight) {
+    return inFlight;
+  }
+  const load = (async () => {
+    const config = store.config;
+    const etag = namespaceBuckets.get(namespace)?.etags[lang];
+    const url = buildDictionaryUrl({ apiUrl: config.API_URL, targetLanguage: lang, lastRefresh: "", namespace, etag });
+    let response: I18nKeylessResponse | undefined;
+    try {
+      response = (await api.fetchTranslationsForOneLanguage(url, {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${config.API_KEY}`,
+          Version: packageJson.version,
+          ...identityHeaders(),
+          ...(etag ? { "If-None-Match": etag } : {})
+        }
+      })) as I18nKeylessResponse;
+    } catch (error) {
+      response = { ok: false, error: String(error) } as I18nKeylessResponse;
+    }
+    const bucket = touchBucket(namespace, true);
+    bucket.loaded.add(lang);
+    if (response?.notModified) {
+      return;
+    }
+    if (!response?.ok) {
+      console.error(`i18n-keyless: could not load namespace "${namespace}" in "${lang}":`, response?.error);
+      return;
+    }
+    if (response.etag) {
+      bucket.etags[lang] = response.etag;
+    }
+    if (response.message) {
+      console.warn("i18n-keyless: ", response.message);
+    }
+    bucket.translations[lang] = { ...bucket.translations[lang], ...(response.data?.translations ?? {}) };
+  })();
+  namespaceLoads.set(loadId, load);
+  load.then(
+    () => namespaceLoads.delete(loadId),
+    () => namespaceLoads.delete(loadId)
+  );
+  return load;
+}
+
+/**
+ * Loads a namespace into memory ahead of time, so its first calls answer without a request.
+ *
+ * - `defaultNamespace`: downloads every language again (one `GET /translate/`) and merges it,
+ *   which also refreshes a long-running process with the edits made on the dashboard.
+ * - any other namespace: one `GET /translate/<lang>?namespace=…` per language, in parallel.
+ *   A language already in memory is revalidated with its ETag (a `304` costs no body), so
+ *   this also refreshes a namespace. Pass the languages you serve; by default every
+ *   supported language except the primary one (whose text is the key itself).
+ *
+ * Never rejects: a failed load is logged, and the misses of that namespace POST as before.
+ */
+export async function loadNamespace(namespace: string, languages?: Lang[]): Promise<void> {
+  const config = store.config;
+  if (!config.API_KEY) {
+    console.error("i18n-keyless: No config found");
+    return;
+  }
+  if (isBootNamespace(namespace)) {
+    const response = await getAllTranslationsForAllLanguages(config.defaultNamespace);
+    if (response?.ok) {
+      mergeIntoFlatStore(response.data.translations);
+    }
+    return;
+  }
+  const targets = (languages ?? config.languages.supported.filter((lang) => lang !== config.languages.primary)).filter(
+    (lang) => AVAILABLE_LANGS.includes(lang) && isLazyNamespace(namespace, lang)
+  );
+  await Promise.all(targets.map((lang) => loadNamespaceLanguage(namespace, lang)));
+}
+
+/** Merges an all-languages payload into the flat store, skipping unknown languages. */
+function mergeIntoFlatStore(translations: I18nKeylessAllTranslationsResponse["data"]["translations"]) {
+  for (const lang of Object.keys(translations) as Lang[]) {
+    if (!AVAILABLE_LANGS.includes(lang)) {
+      continue;
+    }
+    store.translations[lang] = { ...store.translations[lang], ...translations[lang] };
+  }
+}
+
 /**
  * Usage is flushed on a debounce instead of on every newly-seen key: a server rendering a
  * page with hundreds of keys would otherwise POST the (cumulative) usage map once per key,
- * which is what rate limits the process. One POST per window carries everything anyway,
- * since the map is cumulative and never reset.
+ * which is what rate limits the process. One POST per window carries every key recorded
+ * since the last successful one (the delta, not the whole history).
  */
 const USAGE_FLUSH_DEBOUNCE_MS = 10_000;
 let usageFlushTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -319,12 +588,7 @@ export async function init(newConfig: I18nKeylessNodeConfig): Promise<I18nKeyles
     const response = await getAllTranslationsForAllLanguages(newConfig.defaultNamespace);
     if (response?.ok) {
       // Merge rather than assign, so the per-language buckets survive.
-      for (const lang of Object.keys(response.data.translations) as Lang[]) {
-        if (!AVAILABLE_LANGS.includes(lang)) {
-          continue;
-        }
-        store.translations[lang] = { ...store.translations[lang], ...response.data.translations[lang] };
-      }
+      mergeIntoFlatStore(response.data.translations);
       // `lastRefresh` is deliberately NOT stored: it's global here while fetches are per
       // namespace, so reusing namespace A's timestamp for namespace B would silently drop
       // everything B had before it.
@@ -413,7 +677,7 @@ async function fetchTranslationFromApi(
   }
 
   // Feed the store, otherwise every later call for this key POSTs again — forever.
-  cacheTranslation(translationKey, response.data?.translation);
+  cachePostAnswer(namespace, translationKey, response.data?.translation);
 
   return knownLanguagesOnly(response.data?.translation);
 }
@@ -455,18 +719,10 @@ async function awaitForTranslationFn(
 
     // Usage is keyed by namespace (default under "default"). Transient (unpersisted)
     // namespaces don't report usage at all (no bucket → never recorded/sent).
-    const usageBucket = options?.unpersistedNamespace
-      ? null
-      : (store.translationsUsageByNamespace[namespace] ??= {});
-    const lastUsedAt = usageBucket?.[translationKey];
-    const newLastUsedAt = new Date().toISOString().split("T")[0];
-    const usageChanged = !!usageBucket && lastUsedAt !== newLastUsedAt;
-    if (debug) {
-      console.log("i18n-keyless: lastUsedAt", lastUsedAt);
-      console.log("i18n-keyless: newLastUsedAt", newLastUsedAt);
-    }
-    if (usageChanged && usageBucket) {
-      usageBucket[translationKey] = newLastUsedAt;
+    if (!options?.unpersistedNamespace && recordUsage(namespace, translationKey)) {
+      if (debug) {
+        console.log(`i18n-keyless: usage of "${translationKey}" recorded for today`);
+      }
       scheduleTranslationsUsageFlush();
     }
 
@@ -486,8 +742,7 @@ async function awaitForTranslationFn(
       return formatTranslation(key, currentLanguage, options);
     }
 
-    // Safe navigation for potentially undefined language store
-    const translation = translations[currentLanguage]?.[translationKey];
+    const translation = lookupStored(namespace, currentLanguage, translationKey);
 
     if (debug) {
       console.log("i18n-keyless: translation", translation);
@@ -531,6 +786,19 @@ async function awaitForTranslationFn(
     // No custom handler, so `config.API_KEY` is set: the guard at the top of this try block
     // already threw when both were missing, and nothing awaited in between.
 
+    // First miss in this (namespace, language): download its whole dictionary once, then
+    // look again. Only a key the API does not have yet goes on to POST.
+    if (!forceTemporaryLang && canLoadLazily(namespace, currentLanguage)) {
+      await loadNamespaceLanguage(namespace, currentLanguage);
+      const loaded = lookupStored(namespace, currentLanguage, translationKey);
+      if (loaded && hasRequestedFormat(loaded, options)) {
+        if (debug) {
+          console.log(`i18n-keyless: Translation found after loading namespace "${namespace}": "${translationKey}"`);
+        }
+        return formatTranslation(loaded, currentLanguage, options);
+      }
+    }
+
     // Collapse concurrent misses of the same key: a server handling N simultaneous requests
     // would otherwise fire N identical POSTs before the first one comes back and fills the
     // store. `forceTemporary` calls are never shared (they carry a caller-specific value).
@@ -554,6 +822,11 @@ async function awaitForTranslationFn(
 
     // Return the fetched translation or the original key if not available for the current language
     const fetchedTranslation = translationByLang?.[currentLanguage];
+    if (fetchedTranslation && !isBootNamespace(namespace)) {
+      // The shared POST cached only the languages the bucket already held; add the one this
+      // caller serves (another caller may have been waiting on the same POST in another).
+      cacheInBucket(namespace, currentLanguage, translationKey, fetchedTranslation);
+    }
     if (debug && !fetchedTranslation) {
       console.log(
         `i18n-keyless: Translation for lang "${currentLanguage}" not found in API response for key "${key}". Returning original key.`

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 
 class DictionaryStoreTest < Minitest::Test
   def setup
@@ -65,17 +66,27 @@ class DictionaryStoreTest < Minitest::Test
     assert zero.claim_miss(miss)
   end
 
-  def test_usage_map_and_dirty_flag
-    assert_equal({}, @store.usage)
-    refute @store.usage_dirty?
-    assert @store.merge_usage({ "default" => { "Bonjour" => "2026-08-04" } })
-    assert @store.usage_dirty?
-    refute @store.merge_usage({ "default" => { "Bonjour" => "2026-08-04" } })
-    assert @store.merge_usage({ "default" => { "Bonjour" => "2026-08-05" }, "checkout" => { "Payer" => "2026-08-05" } })
-    assert_equal({ "default" => { "Bonjour" => "2026-08-05" }, "checkout" => { "Payer" => "2026-08-05" } }, @store.usage)
-    @store.clear_usage_dirty
-    refute @store.usage_dirty?
+  def test_usage_is_a_pending_delta_recorded_once_per_utc_day
+    Time.stub(:now, Time.utc(2026, 8, 4, 23)) do
+      assert_equal({}, @store.pending_usage)
+      assert @store.record_usage({ "default" => { "Bonjour" => "2026-08-04" } })
+      assert_equal({ "default" => { "Bonjour" => "2026-08-04" } }, @store.take_pending_usage)
+      assert_equal({}, @store.pending_usage, "taking empties the map")
+      refute @store.record_usage({ "default" => { "Bonjour" => "2026-08-04" } }), "already recorded today, even once sent"
+    end
+    Time.stub(:now, Time.utc(2026, 8, 5, 0, 30)) do
+      assert @store.record_usage({ "default" => { "Bonjour" => "2026-08-05" }, "checkout" => { "Payer" => "2026-08-05" } })
+      # a failed POST of yesterday's entry never overwrites the newer date
+      @store.restore_pending_usage({ "default" => { "Bonjour" => "2026-08-04", "Merci" => "2026-08-04" } })
+      assert_equal({ "default" => { "Bonjour" => "2026-08-05", "Merci" => "2026-08-04" }, "checkout" => { "Payer" => "2026-08-05" } },
+                   @store.pending_usage)
+      refute cache_has_lock?, "the usage lock is released"
+    end
     assert @store.claim_usage_slot
     refute @store.claim_usage_slot
+  end
+
+  def cache_has_lock?
+    @store.cache.exist?("#{@store.usage_key}:mutex")
   end
 end

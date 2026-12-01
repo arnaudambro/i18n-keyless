@@ -11,9 +11,9 @@ module I18nKeyless
   # ActiveJob when `queue` is set.
   #
   # With usage reporting on (the default, like the node SDK), the date each
-  # key was last served is recorded and POSTed to
-  # /translate/last-used-translations after the response, at most once every
-  # 10 s across processes.
+  # key was last served is recorded once per UTC day in a pending map in the
+  # cache, and that delta is POSTed to /translate/last-used-translations after
+  # the response, at most once every 10 s across processes.
   #
   # One instance per process, shared by every thread: the per-request state
   # (misses, usage, dictionaries to revalidate) sits behind a mutex, and a
@@ -241,9 +241,11 @@ module I18nKeyless
       end
     end
 
-    # Merges this request's usage dates into the stored map, then POSTs the
-    # whole map when it holds unsent changes and no POST left in the last 10 s.
-    # Fire and forget: a failure keeps the changes for a later request.
+    # Adds this request's keys to the pending map in the cache (once per key
+    # per UTC day, across processes), then, when the map is not empty and no
+    # POST left in the last 10 s, takes it, empties it and POSTs it: only the
+    # delta travels, like the node SDK. A failed POST (an error or ok false)
+    # puts its entries back for a later request. Fire and forget.
     def flush_usage
       recorded = @mutex.synchronize do
         taken = @usage
@@ -252,11 +254,18 @@ module I18nKeyless
       end
       return unless usage_enabled?
 
-      store.merge_usage(recorded) unless recorded.empty?
-      return if !store.usage_dirty? || !store.claim_usage_slot
+      store.record_usage(recorded) unless recorded.empty?
+      return if store.pending_usage.empty? || !store.claim_usage_slot
 
-      result = api.send_usage(primary, store.usage)
-      store.clear_usage_dirty if result.ok
+      taken = store.take_pending_usage
+      return if taken.empty?
+
+      sent = false
+      begin
+        sent = api.send_usage(primary, taken).ok ? true : false
+      ensure
+        store.restore_pending_usage(taken) unless sent
+      end
     rescue StandardError
       # Analytics must never affect the response.
     end

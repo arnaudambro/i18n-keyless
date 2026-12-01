@@ -9,6 +9,41 @@ All notable changes to i18n-keyless are documented here. The npm packages
 This project follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [3.9.0]
+
+### Added
+
+- **Node: lazy namespaces.** `init` still loads `defaultNamespace` only. Every other
+  namespace is now loaded one language at a time on its first miss
+  (`GET /translate/<lang>?namespace=…`, shared by concurrent callers) and served from
+  memory; only a string the API does not have yet POSTs. Before, each string of a
+  non-default namespace cost one awaited `POST /translate` per process, after every
+  restart or deploy. A failed load is not retried: the misses POST one by one, as before.
+- **Node: `maxNamespaces`** (default `1000`). Those namespaces form an LRU: past the bound
+  the least recently used one is dropped, and downloaded again at its next miss. The memory
+  of a server that serves thousands of products or users no longer grows without limit.
+  A `POST /translate` answer is kept only for the languages the namespace serves, not all
+  48.
+- **Node: `loadNamespace(namespace, languages?)`** warms a namespace ahead of time, or
+  revalidates it with its ETag (`304`: no body). For `defaultNamespace` it refetches every
+  language, which refreshes a long-running process.
+- **Go and Python: the same three** (`MaxNamespaces` / `LoadNamespace`, `max_namespaces` /
+  `load_namespace`). A lazy namespace is no longer refetched in every language after a miss.
+
+### Changed
+
+- **Usage analytics send only the delta** (node, Go, Python, Laravel, Rails). The usage map
+  holds the entries not sent yet: a successful POST empties it, a failed one keeps them for
+  the next. A key is recorded once per UTC day. Before, every POST carried the whole history
+  of the process. Laravel and Rails send their old map once after the upgrade.
+
+### Fixed
+
+- **API: usage of user-generated rows.** A string sent with `originLanguage` is reported by
+  its raw text, while its row is keyed by the primary-language translation, so its
+  `last_used_at` stayed at its creation date and the row left the dashboard after 30 days.
+  `POST /translate/last-used-translations` now also matches the origin-language cells.
+
 ## [3.8.2]
 
 ### Fixed

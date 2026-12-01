@@ -2,7 +2,7 @@
   "name": "i18n-keyless-core",
   "description": "Keyless i18n engine — the source text is the key. Shared by all i18n-keyless SDKs.",
   "private": false,
-  "version": "3.8.2",
+  "version": "3.9.0",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

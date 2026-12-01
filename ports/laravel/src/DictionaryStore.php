@@ -2,7 +2,10 @@
 
 namespace I18nKeyless\Laravel;
 
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Support\Carbon;
 
 /**
  * The per-language dictionaries in Laravel's cache (any driver), plus the
@@ -178,13 +181,14 @@ final class DictionaryStore
     }
 
     /**
-     * The cumulative usage map, `{ namespace: { "key__context": "YYYY-MM-DD" } }`,
-     * never cleared (the node SDK keeps it for the life of the process; here it
-     * lives in the cache for the life of the cache).
+     * The pending usage map, `{ namespace: { "key__context": "YYYY-MM-DD" } }`:
+     * the dates recorded and not sent yet (the node SDK's delta). A flush takes
+     * it and empties it (`takePendingUsage`); a failed POST puts its entries
+     * back (`restorePendingUsage`).
      *
      * @return array<string, array<string, string>>
      */
-    public function usage(): array
+    public function pendingUsage(): array
     {
         $usage = $this->cache->get($this->usageKey());
 
@@ -192,40 +196,146 @@ final class DictionaryStore
     }
 
     /**
-     * Merges freshly recorded dates into the stored map. True when a date
-     * changed (a new key, or a key seen on a new day).
+     * Adds the keys served during a request to the pending map, once per key
+     * per UTC day across every process: the "recorded today" set lives in the
+     * cache next to the map and is replaced when the day changes. True when
+     * at least one key was new today (a flush is due).
      *
      * @param  array<string, array<string, string>>  $recorded
      */
-    public function mergeUsage(array $recorded): bool
+    public function recordUsage(array $recorded): bool
     {
-        $usage = $this->usage();
-        $changed = false;
+        $today = Carbon::now('UTC')->format('Y-m-d');
+        // Cheap path, no lock: most requests only serve keys already recorded today.
+        if ($this->newToday($this->recordedToday($today), $recorded) === []) {
+            return false;
+        }
+
+        return $this->withUsageLock(function () use ($recorded, $today) {
+            $seen = $this->recordedToday($today);
+            $fresh = $this->newToday($seen, $recorded);
+            if ($fresh === []) {
+                return false;
+            }
+            $pending = $this->pendingUsage();
+            foreach ($fresh as $namespace => $keys) {
+                foreach ($keys as $key => $date) {
+                    $pending[$namespace][$key] = $date;
+                    $seen[$namespace][$key] = true;
+                }
+            }
+            $this->cache->forever($this->usageKey(), $pending);
+            // Two days: an entry of yesterday never outlives its use, whatever the driver.
+            $this->cache->put($this->usageKey().':today', ['day' => $today, 'keys' => $seen], 2 * 86400);
+
+            return true;
+        });
+    }
+
+    /**
+     * Takes the pending map and empties it, under the usage lock: a key
+     * recorded while the POST is in flight waits for the next flush.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function takePendingUsage(): array
+    {
+        return $this->withUsageLock(function () {
+            $pending = $this->pendingUsage();
+            if ($pending !== []) {
+                $this->cache->forget($this->usageKey());
+            }
+
+            return $pending;
+        });
+    }
+
+    /**
+     * Puts the entries of a failed POST back, without overwriting a date
+     * recorded since (a newer date for the same key is the one to send).
+     *
+     * @param  array<string, array<string, string>>  $failed
+     */
+    public function restorePendingUsage(array $failed): void
+    {
+        if ($failed === []) {
+            return;
+        }
+        $this->withUsageLock(function () use ($failed) {
+            $pending = $this->pendingUsage();
+            foreach ($failed as $namespace => $keys) {
+                foreach ($keys as $key => $date) {
+                    $current = $pending[$namespace][$key] ?? null;
+                    if ($current === null || $current < $date) {
+                        $pending[$namespace][$key] = $date;
+                    }
+                }
+            }
+            $this->cache->forever($this->usageKey(), $pending);
+        });
+    }
+
+    /** @return array<string, array<string, bool>> the keys recorded today, by namespace */
+    private function recordedToday(string $today): array
+    {
+        $stored = $this->cache->get($this->usageKey().':today');
+        if (! is_array($stored) || ($stored['day'] ?? null) !== $today || ! is_array($stored['keys'] ?? null)) {
+            return [];
+        }
+
+        return $stored['keys'];
+    }
+
+    /**
+     * @param  array<string, array<string, bool>>  $seen
+     * @param  array<string, array<string, string>>  $recorded
+     * @return array<string, array<string, string>>
+     */
+    private function newToday(array $seen, array $recorded): array
+    {
+        $fresh = [];
         foreach ($recorded as $namespace => $keys) {
             foreach ($keys as $key => $date) {
-                if (($usage[$namespace][$key] ?? null) !== $date) {
-                    $usage[$namespace][$key] = $date;
-                    $changed = true;
+                if (! isset($seen[$namespace][$key])) {
+                    $fresh[$namespace][$key] = $date;
                 }
             }
         }
-        if ($changed) {
-            $this->cache->forever($this->usageKey(), $usage);
-            $this->cache->forever($this->usageKey().':dirty', true);
+
+        return $fresh;
+    }
+
+    /**
+     * Runs a read-modify-write of the usage entries under a cache lock when
+     * the store provides one (redis, memcached, database, file, array), so two
+     * processes do not lose each other's keys. Without a lock provider, or
+     * when the lock is not free within 2 s, it runs unlocked: no worse than
+     * the plain read-modify-write the map always had.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    private function withUsageLock(callable $callback): mixed
+    {
+        $store = $this->cache->getStore();
+        if (! $store instanceof LockProvider) {
+            return $callback();
         }
-
-        return $changed;
-    }
-
-    /** True while the stored map holds changes the API has not received. */
-    public function isUsageDirty(): bool
-    {
-        return (bool) $this->cache->get($this->usageKey().':dirty', false);
-    }
-
-    public function clearUsageDirty(): void
-    {
-        $this->cache->forget($this->usageKey().':dirty');
+        $lock = $store->lock($this->usageKey().':mutex', 10);
+        try {
+            $acquired = $lock->block(2);
+        } catch (LockTimeoutException) {
+            $acquired = false;
+        }
+        try {
+            return $callback();
+        } finally {
+            if ($acquired) {
+                $lock->release();
+            }
+        }
     }
 
     /** Claims the right to POST usage now: false when a POST left less than 10 s ago. */

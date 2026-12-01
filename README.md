@@ -1,6 +1,6 @@
 # i18n-keyless - Ultimate DX for i18n implementation. No key, use your natural language.
 
-> **Version 3.8.2** — September 2026
+> **Version 3.9.0** — September 2026
 
 Welcome to **i18n-keyless**! 🚀 This package provides a seamless way to handle translations without the need for cumbersome key management. This README will guide you through the setup and usage of the library.
 
@@ -119,8 +119,8 @@ the full reference for that package.
 | Flutter, Dart | `i18n_keyless` (pub.dev) | `flutter pub add i18n_keyless` | [ports/flutter](./ports/flutter/README.md) |
 | Python >= 3.9: Django, Flask, FastAPI, scripts | `i18n-keyless` (PyPI) | `pip install i18n-keyless` | [ports/python](./ports/python/README.md) |
 | Go >= 1.21: net/http, Gin, templates, CLIs | `github.com/arnaudambro/i18n-keyless/ports/go/v3` | `go get github.com/arnaudambro/i18n-keyless/ports/go/v3` | [ports/go](./ports/go/README.md) |
-| Swift: iOS, macOS, SwiftUI, UIKit, Vapor | `I18nKeyless` (SwiftPM) | `.package(url: "https://github.com/arnaudambro/i18n-keyless-swift.git", from: "3.8.2")` | [ports/swift](./ports/swift/README.md) |
-| Kotlin: Android, Compose, JVM, Ktor, Spring | `io.github.arnaudambro:i18n-keyless-kotlin` (Maven Central) | `implementation("io.github.arnaudambro:i18n-keyless-kotlin:3.8.2")` | [ports/kotlin](./ports/kotlin/README.md) |
+| Swift: iOS, macOS, SwiftUI, UIKit, Vapor | `I18nKeyless` (SwiftPM) | `.package(url: "https://github.com/arnaudambro/i18n-keyless-swift.git", from: "3.9.0")` | [ports/swift](./ports/swift/README.md) |
+| Kotlin: Android, Compose, JVM, Ktor, Spring | `io.github.arnaudambro:i18n-keyless-kotlin` (Maven Central) | `implementation("io.github.arnaudambro:i18n-keyless-kotlin:3.9.0")` | [ports/kotlin](./ports/kotlin/README.md) |
 | Any stack, shared engine | `i18n-keyless-core` | `npm install i18n-keyless-core` | [packages/core](./packages/core), [docs/PROTOCOL.md](./docs/PROTOCOL.md) |
 
 ---

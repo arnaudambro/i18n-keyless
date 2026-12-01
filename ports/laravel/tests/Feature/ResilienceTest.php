@@ -64,7 +64,7 @@ final class ResilienceTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(0, $this->usageRequests());
-        $this->assertTrue((bool) Cache::store('flaky')->get($this->usageKey().':dirty'), 'the change waits for a later request');
+        $this->assertSame(['default' => ['Bonjour' => gmdate('Y-m-d')]], Cache::store('flaky')->get($this->usageKey()), 'the entry waits for a later request');
     }
 
     public function test_a_malformed_cache_entry_is_refetched(): void

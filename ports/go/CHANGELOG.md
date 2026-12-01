@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.9.0
+
+- Lazy namespaces, like the node SDK. `Init` still loads the default namespace only; every
+  other namespace is now loaded one language at a time at its first miss
+  (`GET /translate/<lang>?last_refresh=&namespace=`, one request shared by concurrent
+  callers), and only a string the dictionary lacks is POSTed. A failed load is not retried:
+  the misses then POST one by one. Off with custom handlers and for a `(namespace, lang)` the
+  bundle covers. A POST answer in such a namespace is kept for the languages it serves only,
+  not in the flat store, and the namespace is no longer refetched in full after a burst of
+  misses (the default namespace still is).
+- `Config.MaxNamespaces` (default 1000): the lazily loaded namespaces form an LRU; the least
+  recently used one is dropped with its ETags and loaded again at its next miss.
+- `(*Client).LoadNamespace(ctx, namespace, languages...)`: loads a namespace ahead of time,
+  or refreshes it (ETag revalidation). The default namespace is refetched into the flat
+  store; another namespace defaults to every supported language but the primary one.
+- Usage analytics send the delta: each flush carries the keys recorded since the last
+  successful one, each key is recorded once per UTC day, and a failed flush (error or
+  `ok: false`) puts its entries back for the next one.
+
 ## 3.8.2
 
 - Version bump only: aligned with the npm packages (core logs a refused key).

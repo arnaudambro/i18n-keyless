@@ -62,12 +62,17 @@ In templates, put `T` in the func map: `{{t .Lang "Welcome to our app"}}`.
 - A miss blocks the call for one API round trip, once per string per process. Pass the
   request context. Concurrent misses of one string send one request; 30 are in flight at
   most.
+- A namespace other than the default one is loaded lazily: its first miss in a language
+  downloads that language's dictionary once, and only a string it lacks POSTs. At most
+  `MaxNamespaces` (default 1000) stay in memory, least recently used dropped first.
+  `client.LoadNamespace(ctx, "product-42", "en", "es")` loads one ahead of time (no
+  languages: every supported one but the primary), and refreshes it when called again.
 - Never panics. A failed API call returns the source text and logs one line starting with
   `i18n-keyless:`.
 - Every request carries `Authorization: Bearer`, `Version: 3.6.1` and `sdk: go` (a server
   label: counted by connection, no device id, usage analytics like the node SDK).
 - Usage analytics are on by default: one `POST /translate/last-used-translations` at most
-  every 10 s, from a timer. `client.FlushUsage(ctx)` before a script exits;
+  every 10 s, from a timer, carrying the keys recorded since the last successful one. `client.FlushUsage(ctx)` before a script exits;
   `DisableUsage: true` to switch off. `client.Close()` stops the timer and waits for the
   background refetches.
 - A source string is capped at 2000 characters (`context` and `namespace` at 200).
@@ -77,7 +82,7 @@ In templates, put `T` in the func map: `{{t .Lang "Welcome to our app"}}`.
 ## Configuration
 
 `Config` fields: `APIKey`, `APIURL` (self-hosted backend, no trailing slash), `Languages`
-(`Primary`, `Supported`), `DefaultNamespace`, `BundlePath`, `HTTPClient`, `Logger`, `Debug`,
+(`Primary`, `Supported`), `DefaultNamespace`, `BundlePath`, `MaxNamespaces`, `HTTPClient`, `Logger`, `Debug`,
 `DisableUsage`, the custom handlers `HandleTranslate`, `GetAllTranslationsForAllLanguages`,
 `SendTranslationsUsage`, and `OnInit`. `New(cfg)` validates without the network; `Init(ctx,
 cfg)` also loads the dictionaries (a failed load is logged, not returned).
@@ -96,8 +101,8 @@ POSTs.
 - The first call for a string is slow: that is the AI translation, once. Every later call
   is served from memory.
 - A translation does not update after a dashboard edit: the process holds its dictionary;
-  it refreshes after the next miss in that namespace (an `ETag` revalidation) or at the
-  next `Init`.
+  the default namespace refreshes after its next miss (an `ETag` revalidation) or at the
+  next `Init`; any namespace refreshes with `client.LoadNamespace(ctx, namespace)`.
 - Every call POSTs the same string: the API answered without a text for that language
   (an unknown language code, or a code not in `Supported`).
 

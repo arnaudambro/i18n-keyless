@@ -56,6 +56,19 @@ export interface I18nKeylessNodeConfig {
    * namespace actually requested. Defaults to "default".
    */
   defaultNamespace?: string;
+  /**
+   * How many namespaces other than `defaultNamespace` the process keeps in memory. Default
+   * `1000`.
+   *
+   * Those namespaces are loaded lazily, one language at a time: the first miss of
+   * `(namespace, lang)` downloads that dictionary once (`GET /translate/<lang>?namespace=…`)
+   * and every later call in it is served from memory — one request for a whole product page
+   * or user profile instead of one `POST /translate` per string. When more namespaces than
+   * this are in memory, the least recently used one is dropped and downloaded again on its
+   * next miss, so high-cardinality namespaces (one per user, per product, per discussion)
+   * cannot grow the process without limit. `Infinity` keeps them all.
+   */
+  maxNamespaces?: number;
   addMissingTranslations?: true;
   /**
    * The precompiled bundle: dictionaries exported at build time (`manifest.json` plus one
@@ -114,12 +127,14 @@ export interface I18nKeylessNodeStore {
    */
   lastRefresh: string | null;
   /**
-   * the translations fetched from i18n-keyless' API
+   * the translations of `defaultNamespace` (and of the precompiled bundle), one flat map per
+   * language. The other namespaces live in their own buckets, loaded lazily and bounded by
+   * `maxNamespaces`.
    */
   translations: Record<Lang, Translations>;
   /**
-   * the translations usage keyed by namespace: `{ "<namespace>": { "key__context": date } }`,
-   * default under "default"
+   * the usage not sent yet, keyed by namespace: `{ "<namespace>": { "key__context": date } }`,
+   * default under "default". Emptied by every successful usage POST (only the delta travels).
    */
   translationsUsageByNamespace: Record<string, TranslationsUsage>;
   /**

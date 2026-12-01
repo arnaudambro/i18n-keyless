@@ -128,7 +128,7 @@ final class ConfigTest extends TestCase
         $custom = Cache::store('i18n');
         $this->assertSame('Hello', $custom->get("kl:{$hash}:dict:default:en")['translations']['Bonjour']);
         $this->assertSame('Goodbye', $custom->get("kl:{$hash}:dict:default:en")['translations']['Au revoir']);
-        $this->assertSame(gmdate('Y-m-d'), $custom->get("kl:{$hash}:usage")['default']['Bonjour']);
+        $this->assertSame(gmdate('Y-m-d'), $custom->get("kl:{$hash}:usage:today")['day'], 'sent: the usage keys live in the custom store too');
         $this->assertNull(Cache::get("kl:{$hash}:dict:default:en"), 'nothing lands in the default store');
         $this->assertNull(Cache::get($this->dictKey('en')));
     }

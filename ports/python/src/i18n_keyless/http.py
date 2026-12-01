@@ -278,6 +278,6 @@ class ApiClient:
         return self.fetch("POST", f"{self.api_url}/translate", body)
 
     def send_usage(self, primary_language: str, usage_by_namespace: Mapping[str, Mapping[str, str]]) -> Dict[str, Any]:
-        """``POST /translate/last-used-translations``: the cumulative usage map."""
+        """``POST /translate/last-used-translations``: the usage recorded since the last flush."""
         body = {"primaryLanguage": primary_language, "translationsUsageByNamespace": usage_by_namespace}
         return self.fetch("POST", f"{self.api_url}/translate/last-used-translations", body)

@@ -27,22 +27,32 @@ Get a key at https://i18n-keyless.com/#get-api-key.
 ## How it works
 
 1. `init()` validates the config and loads every language of the default namespace in one
-   request (`GET /translate/`), like the node SDK. Call it once, at process start. Another
-   namespace is loaded after its first miss.
-2. `t(key, lang)` in the primary language returns the key: no lookup, no request.
-3. In another language, a string the store has is returned at once. A string it does not
+   request (`GET /translate/`), like the node SDK. Call it once, at process start.
+2. Another namespace is loaded lazily, one language at a time: the first miss of
+   `(namespace, lang)` downloads that dictionary once (`GET /translate/<lang>?namespace=...`,
+   shared by concurrent callers), and only a string still missing goes on to POST. A failed
+   load is not retried: the misses of that language then POST one by one. These namespaces
+   form an LRU bounded by `max_namespaces` (1000): the least recently used one is dropped
+   and loaded again at its next miss. `load_namespace(namespace, languages=None)` loads (or
+   revalidates, with its ETag) a namespace ahead of time. Custom handlers, the precompiled
+   bundle and the primary language never trigger a lazy load.
+3. `t(key, lang)` in the primary language returns the key: no lookup, no request.
+4. In another language, a string the store has is returned at once. A string it does not
    have is POSTed to `/translate` **synchronously** with every language of `supported`; the
-   API answers with the whole row, the answer is cached for every language, and the
+   API answers with the whole row, the answer is cached (every language for the default
+   namespace, the languages already loaded for another one), and the
    translation is returned. The page is complete when it is served: no flash of source
    text, no second render.
-4. Concurrent misses of one string (N request handlers rendering the same page) share one
+5. Concurrent misses of one string (N request handlers rendering the same page) share one
    request; at most 30 requests are in flight at once, process-wide.
-5. When the batch drains, the namespaces that missed are refetched on a daemon thread
+6. When the batch drains, the default namespace is refetched on a daemon thread
    (`GET /translate/`, with `If-None-Match`: an unchanged namespace costs a bodyless 304),
-   so a cell the AI filled later or a dashboard edit reaches the process.
-6. Usage analytics, like the node SDK: the UTC date each string was last served is
-   recorded on every call and the cumulative map is POSTed at most once every 10 s from a
-   daemon thread that never keeps the process alive. It feeds the dashboard's "last used"
+   so a cell the AI filled later or a dashboard edit reaches the process. A lazily loaded
+   namespace is not refetched (that would download every language): call `load_namespace()`.
+7. Usage analytics, like the node SDK: the UTC date each string was served is recorded once
+   per string per day, and the entries recorded since the last successful POST are sent at
+   most once every 10 s from a daemon thread that never keeps the process alive (a failed
+   POST keeps them for the next one). It feeds the dashboard's "last used"
    column so unused strings can be pruned. Call `flush_usage()` before a script exits.
 
 Every request has a 10 s timeout and is retried twice with backoff (500 ms, 1500 ms) on a
@@ -66,6 +76,7 @@ i18n.init(
     handle_translate=None,              # custom handlers, see below
     get_all_translations_for_all_languages=None,
     send_translations_usage=None,
+    max_namespaces=1000,                # lazily loaded namespaces held in memory (LRU)
 )
 ```
 
@@ -221,6 +232,6 @@ drives the client end to end.
 Deliberate differences from the JavaScript SDKs: a miss is translated on the spot and
 returned (the node rule), not queued and rendered on the next pass (the client rule), so two
 contexts of one key in one batch are two requests (the SDK queue makes one); the store has a
-namespace dimension (the node store has none); ETags are remembered per (API key, `all`,
+namespace dimension (the node store flattens the default namespace and the bundle); ETags are remembered per (API key, `all`,
 namespace). Usage analytics follow the node SDK
 (`sdk: python` is a server label with the `node` rules).

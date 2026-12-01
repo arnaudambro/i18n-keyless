@@ -13,7 +13,8 @@ module I18nKeyless
   # 200 body; no retry on any other status; nothing ever raised.
   #
   # Usage analytics (POST /translate/last-used-translations) follow the node
-  # SDK: the cumulative map is POSTed, at most once every 10 s.
+  # SDK: only the pending delta is POSTed (the keys recorded since the last
+  # successful POST, once per key per UTC day), at most once every 10 s.
   class ApiClient
     # Sent as the `Version` header (the wire dialect: v3 language codes).
     VERSION = I18nKeyless::VERSION
@@ -88,8 +89,8 @@ module I18nKeyless
       dictionary_from(outcome.json, outcome.response, result)
     end
 
-    # POST /translate/last-used-translations: the cumulative usage map. An
-    # empty map is never sent. Same network policy as every other call.
+    # POST /translate/last-used-translations: the pending usage delta (see
+    # DictionaryStore#take_pending_usage). An empty map is never sent. Same network policy as every other call.
     def send_usage(primary, usage_by_namespace)
       return UsageResult.new(ok: false, sent: false, error: nil) if usage_by_namespace.empty? || api_key.empty?
 

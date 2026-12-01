@@ -192,6 +192,14 @@ manifest covers `defaultNamespace` — zero dictionary requests at boot. A key t
 doesn't cover still misses and POSTs as usual. `load` may return the parsed JSON, or the
 module of a dynamic `import()` of the file, either directly or as a promise of either.
 
+Namespaces other than `defaultNamespace` (one per product, per user, per discussion) are
+loaded lazily, one language at a time: the first miss of `(namespace, lang)` downloads that
+dictionary once and later calls are served from memory, so a page of 10 strings costs one
+request after a deploy, not 10 POSTs. Only a string the API does not have yet POSTs. The
+process keeps at most `maxNamespaces` of them (default `1000`, least recently used dropped
+first). `loadNamespace(namespace, languages?)` warms one ahead of time. Strings of one
+block can be awaited together with `Promise.all`: still awaited, one round-trip.
+
 ## Per-translation options
 
 Available as props on `<T>` and as the options argument of `useTranslation(text, options)` and

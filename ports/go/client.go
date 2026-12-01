@@ -1,6 +1,7 @@
 package i18nkeyless
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,12 @@ type Config struct {
 	// covers. A key the bundle does not hold still misses and POSTs as usual. Empty means no
 	// bundle; a missing or malformed manifest is a configuration error.
 	BundlePath string
+	// MaxNamespaces bounds the namespaces held in memory besides the default one (which Init
+	// loads and which is never dropped). Every other namespace is loaded one language at a
+	// time at its first miss; past the bound the least recently used one is dropped and
+	// loaded again at its next miss. Values < 1 mean DefaultMaxNamespaces; pass a very large
+	// value for no bound.
+	MaxNamespaces int
 
 	// HandleTranslate replaces `POST /translate` (mode 1). It receives the source text only
 	// (no context, no namespace, no languages: the handler owns that knowledge) and returns
@@ -95,9 +102,14 @@ type Client struct {
 	// EtagCacheKey, and replays it as If-None-Match. In memory only: after a restart the
 	// first fetch is a plain 200.
 	etags map[string]string
-	// usage is the cumulative usage map: namespace, then storage key, then the UTC date of
-	// its last use. Never cleared, like the node SDK's.
-	usage      map[string]map[string]string
+	// usage is the pending usage map: namespace, then storage key, then the UTC date of its
+	// last use, recorded since the last successful flush. A flush takes it and leaves an
+	// empty one; a failed flush puts its entries back.
+	usage map[string]map[string]string
+	// usageToday holds the keys already recorded today (namespace + "\x00" + storage key), so
+	// a hot key enters the pending map once a day; usageDay is the UTC day it is for.
+	usageToday map[string]struct{}
+	usageDay   string
 	usageTimer *time.Timer
 	// usageDebounce is the window one usage POST covers; tests shorten it.
 	usageDebounce time.Duration
@@ -115,6 +127,13 @@ type Client struct {
 	inflightCount     int
 	namespacesToFetch map[string]struct{}
 	bg                sync.WaitGroup
+
+	// buckets holds the lazily loaded namespaces (every one but the default namespace), and
+	// lru orders them, most recently used at the front. nsLoads dedupes the in-flight
+	// dictionary loads, keyed namespace + "\x00" + lang.
+	buckets map[string]*namespaceBucket
+	lru     *list.List
+	nsLoads map[string]*nsLoad
 }
 
 // flight is one in-flight `POST /translate`, shared by every caller waiting for the same
@@ -172,6 +191,10 @@ func New(cfg Config) (*Client, error) {
 		sem:               make(chan struct{}, maxConcurrentTranslations),
 		inflight:          map[string]*flight{},
 		namespacesToFetch: map[string]struct{}{},
+		usageToday:        map[string]struct{}{},
+		buckets:           map[string]*namespaceBucket{},
+		lru:               list.New(),
+		nsLoads:           map[string]*nsLoad{},
 	}
 	for _, lang := range AvailableLangs {
 		c.translations[lang] = map[string]string{}
@@ -211,7 +234,8 @@ func Init(ctx context.Context, cfg Config) (*Client, error) {
 const maxConcurrentTranslations = 30
 
 // usageFlushDebounce is the window one usage POST covers: a server rendering a page with
-// hundreds of keys would otherwise POST the cumulative map once per key.
+// hundreds of keys would otherwise POST once per key. One POST carries every key recorded
+// since the last successful one (the delta, not the whole history).
 const usageFlushDebounce = 10 * time.Second
 
 // T returns the translation of key in lang, or the key itself when there is none, and
@@ -264,7 +288,7 @@ func (c *Client) Translate(ctx context.Context, key, lang string, opts ...Option
 	if lang == source && forced == "" {
 		return o.replaced(key), nil
 	}
-	if text := c.lookup(lang, storageKey); text != "" && forced == "" {
+	if text := c.lookupStored(namespace, lang, storageKey); text != "" && forced == "" {
 		return o.replaced(text), nil
 	}
 
@@ -280,11 +304,25 @@ func (c *Client) Translate(ctx context.Context, key, lang string, opts ...Option
 		return o.replaced(key), nil
 	}
 
+	// First miss in this (namespace, language): download its whole dictionary once, then
+	// look again. Only a key the API does not have yet goes on to POST.
+	if forced == "" && c.canLoadLazily(namespace, lang) {
+		c.loadNamespaceLanguage(ctx, namespace, lang)
+		if text := c.lookupStored(namespace, lang, storageKey); text != "" {
+			return o.replaced(text), nil
+		}
+	}
+
 	byLang, err := c.translateViaAPI(ctx, key, storageKey, namespace, &o)
 	if err != nil {
 		return o.replaced(key), fmt.Errorf("i18n-keyless: translate failed for key %q: %w", key, err)
 	}
 	if text := byLang[lang]; text != "" {
+		if !c.isBootNamespace(namespace) {
+			// The shared POST cached only the languages the bucket already held; add the one
+			// this caller serves (a follower may serve another language than the leader).
+			c.cacheInBucket(namespace, lang, storageKey, text)
+		}
 		return o.replaced(text), nil
 	}
 	c.debugf("no %s translation in the API answer for key %q: returning the key", lang, key)
@@ -377,7 +415,13 @@ func (c *Client) translateViaAPI(ctx context.Context, key, storageKey, namespace
 		c.inflight[dedupeKey] = f
 	}
 	c.inflightCount++
-	c.namespacesToFetch[namespace] = struct{}{}
+	// A lazily loaded namespace is not refetched after the burst: its bucket already holds
+	// the dictionary of every language it serves (loaded just before this POST) plus the
+	// POST answer, and a refetch of every language would fill the flat store with it, which
+	// is what the bucket and its bound exist to avoid. LoadNamespace refreshes it on demand.
+	if c.isBootNamespace(namespace) || !c.lazyEnabled() {
+		c.namespacesToFetch[namespace] = struct{}{}
+	}
 	c.mu.Unlock()
 
 	// The leader runs off the caller's goroutine so a cancelled caller does not abandon the
@@ -471,7 +515,7 @@ func (c *Client) postTranslate(ctx context.Context, key, storageKey, namespace s
 		}
 	}
 	// Feed the store, otherwise every later call for this key POSTs again, forever.
-	c.cache(storageKey, byLang)
+	c.cachePostAnswer(namespace, storageKey, byLang)
 	return byLang, nil
 }
 
@@ -558,25 +602,30 @@ func (c *Client) fetchDictionary(ctx context.Context, lang, namespace string) re
 	c.mu.Lock()
 	etag := c.etags[etagKey]
 	c.mu.Unlock()
-	empty := ""
-	url := BuildDictionaryURL(c.apiURL, lang, &empty, namespace, etag)
-	c.debugf("GET %s", url)
-	res := c.tr.do(ctx, http.MethodGet, url, c.headers(etag), nil)
-	if res.OK && !res.NotModified {
-		if res.Etag != "" {
-			c.mu.Lock()
-			c.etags[etagKey] = res.Etag
-			c.mu.Unlock()
-		}
-		if res.Message != "" {
-			c.logf("i18n-keyless: %s", res.Message)
-		}
+	res := c.getDictionary(ctx, lang, namespace, etag)
+	if res.OK && !res.NotModified && res.Etag != "" {
+		c.mu.Lock()
+		c.etags[etagKey] = res.Etag
+		c.mu.Unlock()
 	}
 	return res
 }
 
-// recordUsage stamps today's UTC date on a storage key and schedules the flush when the
-// date changed. Transient namespaces are never recorded.
+// getDictionary is the dictionary GET itself, with the given ETag replayed; the caller
+// keeps the answer's ETag where it belongs (the client's map, or a namespace bucket).
+func (c *Client) getDictionary(ctx context.Context, lang, namespace, etag string) result {
+	empty := ""
+	url := BuildDictionaryURL(c.apiURL, lang, &empty, namespace, etag)
+	c.debugf("GET %s", url)
+	res := c.tr.do(ctx, http.MethodGet, url, c.headers(etag), nil)
+	if res.OK && !res.NotModified && res.Message != "" {
+		c.logf("i18n-keyless: %s", res.Message)
+	}
+	return res
+}
+
+// recordUsage adds a storage key to the pending usage map with today's UTC date, once per
+// key per day, and schedules the flush. Transient namespaces are never recorded.
 func (c *Client) recordUsage(namespace, storageKey string, unpersisted bool) {
 	if unpersisted || c.cfg.DisableUsage {
 		return
@@ -584,13 +633,19 @@ func (c *Client) recordUsage(namespace, storageKey string, unpersisted bool) {
 	today := c.now().UTC().Format("2006-01-02")
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if today != c.usageDay {
+		c.usageToday = map[string]struct{}{}
+		c.usageDay = today
+	}
+	id := namespace + "\x00" + storageKey
+	if _, seen := c.usageToday[id]; seen {
+		return
+	}
+	c.usageToday[id] = struct{}{}
 	bucket := c.usage[namespace]
 	if bucket == nil {
 		bucket = map[string]string{}
 		c.usage[namespace] = bucket
-	}
-	if bucket[storageKey] == today {
-		return
 	}
 	bucket[storageKey] = today
 	if c.usageTimer == nil {
@@ -611,27 +666,37 @@ type usageRequest struct {
 	TranslationsUsageByNamespace map[string]map[string]string `json:"translationsUsageByNamespace"`
 }
 
-// FlushUsage sends the usage map now instead of on the debounce: for a script that exits
-// before the 10 s window. Nothing is sent for an empty map or without an API key; the map is
-// never cleared. The custom SendTranslationsUsage handler, when set, receives the default
+// FlushUsage sends the pending usage now instead of on the debounce: for a script that exits
+// before the 10 s window. Only the delta travels: the keys recorded since the last successful
+// flush. Nothing is sent when nothing is pending or without an API key. On failure (an
+// error, or an `ok: false` answer) the entries go back to the pending map and travel with
+// the next flush. The custom SendTranslationsUsage handler, when set, receives the default
 // namespace's bucket only.
 func (c *Client) FlushUsage(ctx context.Context) error {
 	if c.cfg.APIKey == "" {
 		c.logf("i18n-keyless: No config found")
 		return nil
 	}
-	snapshot := c.usageSnapshot()
-	if len(snapshot) == 0 {
+	pending := c.takePendingUsage()
+	if len(pending) == 0 {
 		return nil
 	}
+	err := c.sendUsage(ctx, pending)
+	if err != nil {
+		c.restorePendingUsage(pending)
+	}
+	return err
+}
+
+func (c *Client) sendUsage(ctx context.Context, pending map[string]map[string]string) error {
 	if c.cfg.SendTranslationsUsage != nil {
-		bucket := snapshot[DefaultNamespace]
+		bucket := pending[DefaultNamespace]
 		if bucket == nil {
 			bucket = map[string]string{}
 		}
 		return c.cfg.SendTranslationsUsage(ctx, bucket)
 	}
-	payload, err := json.Marshal(usageRequest{PrimaryLanguage: c.cfg.Languages.Primary, TranslationsUsageByNamespace: snapshot})
+	payload, err := json.Marshal(usageRequest{PrimaryLanguage: c.cfg.Languages.Primary, TranslationsUsageByNamespace: pending})
 	if err != nil {
 		return err
 	}
@@ -645,18 +710,33 @@ func (c *Client) FlushUsage(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) usageSnapshot() map[string]map[string]string {
+// takePendingUsage returns the pending usage map and leaves an empty one: a key recorded
+// while the POST is in flight waits for the next flush.
+func (c *Client) takePendingUsage() map[string]map[string]string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	snapshot := make(map[string]map[string]string, len(c.usage))
-	for namespace, bucket := range c.usage {
-		copied := make(map[string]string, len(bucket))
-		for k, v := range bucket {
-			copied[k] = v
+	pending := c.usage
+	c.usage = map[string]map[string]string{}
+	return pending
+}
+
+// restorePendingUsage puts the entries of a failed flush back, without overwriting a date
+// recorded since (the newer date is the one to send).
+func (c *Client) restorePendingUsage(failed map[string]map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for namespace, entries := range failed {
+		bucket := c.usage[namespace]
+		if bucket == nil {
+			bucket = map[string]string{}
+			c.usage[namespace] = bucket
 		}
-		snapshot[namespace] = copied
+		for key, date := range entries {
+			if current, ok := bucket[key]; !ok || current < date {
+				bucket[key] = date
+			}
+		}
 	}
-	return snapshot
 }
 
 func (c *Client) logf(format string, v ...any) {
@@ -667,4 +747,267 @@ func (c *Client) debugf(format string, v ...any) {
 	if c.cfg.Debug {
 		c.logger.Printf("i18n-keyless: "+format, v...)
 	}
+}
+
+/*
+ * Lazy namespaces.
+ *
+ * Init loads the default namespace only. Every other namespace (one per product, per user,
+ * per discussion: thousands of them) would otherwise cost one awaited `POST /translate` per
+ * string after every restart, and stay in memory forever.
+ *
+ * Each of them gets a bucket instead, loaded one language at a time: the first miss of
+ * (namespace, lang) downloads that dictionary once (`GET /translate/<lang>?namespace=...`,
+ * shared by concurrent callers) and later calls are served from memory. Only the languages
+ * actually served are held. The buckets form an LRU bounded by Config.MaxNamespaces: the
+ * least recently used one is dropped with its ETags, and downloaded again at its next miss.
+ */
+
+// DefaultMaxNamespaces is the default of Config.MaxNamespaces.
+const DefaultMaxNamespaces = 1000
+
+// namespaceBucket holds the dictionaries of one lazily loaded namespace.
+type namespaceBucket struct {
+	// loaded lists the languages whose dictionary was fetched, or whose fetch failed: a
+	// failed load is never retried at a miss (the misses then POST one by one).
+	loaded       map[string]bool
+	translations map[string]map[string]string
+	// etags is per language and lives in the bucket, so eviction drops it too.
+	etags map[string]string
+	elem  *list.Element
+}
+
+// nsLoad is one in-flight dictionary load, shared by every caller of the same
+// (namespace, lang).
+type nsLoad struct {
+	done chan struct{}
+}
+
+// oneLanguageResponse is the `GET /translate/<lang>` answer: one dictionary keyed by
+// storage key.
+type oneLanguageResponse struct {
+	Data struct {
+		Translations map[string]string `json:"translations"`
+	} `json:"data"`
+}
+
+// isBootNamespace reports whether namespace is the one Init loads into the flat store:
+// never lazy, never evicted.
+func (c *Client) isBootNamespace(namespace string) bool {
+	return namespace == ResolveNamespace("", c.cfg.DefaultNamespace)
+}
+
+// lazyEnabled reports whether misses may load dictionaries: the official or a self-hosted
+// API, with no custom handler.
+func (c *Client) lazyEnabled() bool {
+	return (c.cfg.APIKey != "" || c.cfg.APIURL != "") &&
+		c.cfg.HandleTranslate == nil && c.cfg.GetAllTranslationsForAllLanguages == nil
+}
+
+// isLazyNamespace reports whether (namespace, lang) is served by a lazily loaded bucket:
+// lazy loading enabled, not the default namespace, not covered by the bundle.
+func (c *Client) isLazyNamespace(namespace, lang string) bool {
+	return c.lazyEnabled() && !c.isBootNamespace(namespace) && !BundleCovers(c.bundle, namespace, lang)
+}
+
+// canLoadLazily reports whether a miss of (namespace, lang) loads its dictionary first.
+func (c *Client) canLoadLazily(namespace, lang string) bool {
+	if !c.isLazyNamespace(namespace, lang) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.buckets[namespace]
+	return b == nil || !b.loaded[lang]
+}
+
+func (c *Client) maxNamespaces() int {
+	if c.cfg.MaxNamespaces < 1 {
+		return DefaultMaxNamespaces
+	}
+	return c.cfg.MaxNamespaces
+}
+
+// touchBucketLocked returns the bucket of a namespace (creating it when asked) and marks it
+// most recently used, dropping the least recently used ones past the bound. c.mu is held.
+func (c *Client) touchBucketLocked(namespace string, create bool) *namespaceBucket {
+	b := c.buckets[namespace]
+	switch {
+	case b != nil:
+		c.lru.MoveToFront(b.elem)
+		return b
+	case !create:
+		return nil
+	}
+	b = &namespaceBucket{loaded: map[string]bool{}, translations: map[string]map[string]string{}, etags: map[string]string{}}
+	b.elem = c.lru.PushFront(namespace)
+	c.buckets[namespace] = b
+	for max := c.maxNamespaces(); c.lru.Len() > max; {
+		oldest := c.lru.Back()
+		c.lru.Remove(oldest)
+		delete(c.buckets, oldest.Value.(string))
+	}
+	return b
+}
+
+// lookupStored is the stored translation of a key: the namespace bucket first, then the
+// flat store (the default namespace, the bundle and the HandleTranslate answers).
+func (c *Client) lookupStored(namespace, lang, storageKey string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.isBootNamespace(namespace) {
+		if b := c.touchBucketLocked(namespace, false); b != nil {
+			if text := b.translations[lang][storageKey]; text != "" {
+				return text
+			}
+		}
+	}
+	return c.translations[lang][storageKey]
+}
+
+// cacheInBucket caches one translation in a namespace bucket.
+func (c *Client) cacheInBucket(namespace, lang, storageKey, text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.touchBucketLocked(namespace, true)
+	if b.translations[lang] == nil {
+		b.translations[lang] = map[string]string{}
+	}
+	b.translations[lang][storageKey] = text
+}
+
+// cachePostAnswer caches a `POST /translate` answer: into the flat store for the default
+// namespace, otherwise into the namespace bucket for the languages it already loaded (the
+// caller adds its own language, see Translate). Holding all 48 languages of every user
+// generated string is what made a process grow.
+func (c *Client) cachePostAnswer(namespace, storageKey string, byLang map[string]string) {
+	if c.isBootNamespace(namespace) {
+		c.cache(storageKey, byLang)
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.buckets[namespace]
+	if b == nil {
+		return
+	}
+	for lang := range b.loaded {
+		if text := byLang[lang]; text != "" {
+			if b.translations[lang] == nil {
+				b.translations[lang] = map[string]string{}
+			}
+			b.translations[lang][storageKey] = text
+		}
+	}
+}
+
+// loadNamespaceLanguage downloads the dictionary of (namespace, lang) into its bucket and
+// waits for it (or for ctx). Concurrent callers share one request, which runs off the
+// caller's goroutine so a cancelled caller does not abandon the others. A failed load marks
+// the language loaded anyway, so an API outage never turns every miss into a GET plus a POST.
+func (c *Client) loadNamespaceLanguage(ctx context.Context, namespace, lang string) {
+	id := namespace + "\x00" + lang
+	c.mu.Lock()
+	load, ok := c.nsLoads[id]
+	if !ok {
+		load = &nsLoad{done: make(chan struct{})}
+		c.nsLoads[id] = load
+		etag := ""
+		if b := c.buckets[namespace]; b != nil {
+			etag = b.etags[lang]
+		}
+		c.bg.Add(1)
+		go func() {
+			defer c.bg.Done()
+			c.runNamespaceLoad(context.WithoutCancel(ctx), namespace, lang, etag)
+			c.mu.Lock()
+			delete(c.nsLoads, id)
+			c.mu.Unlock()
+			close(load.done)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-load.done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Client) runNamespaceLoad(ctx context.Context, namespace, lang, etag string) {
+	res := c.getDictionary(ctx, lang, namespace, etag)
+	var parsed oneLanguageResponse
+	if res.OK && !res.NotModified {
+		if err := json.Unmarshal(res.Body, &parsed); err != nil {
+			res = result{Error: err.Error()}
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.touchBucketLocked(namespace, true)
+	b.loaded[lang] = true
+	if res.NotModified {
+		return
+	}
+	if !res.OK {
+		c.logf("i18n-keyless: could not load namespace %q in %q: %s", namespace, lang, res.Error)
+		return
+	}
+	if res.Etag != "" {
+		b.etags[lang] = res.Etag
+	}
+	dictionary := b.translations[lang]
+	if dictionary == nil {
+		dictionary = map[string]string{}
+		b.translations[lang] = dictionary
+	}
+	for storageKey, text := range parsed.Data.Translations {
+		if text != "" {
+			dictionary[storageKey] = text
+		}
+	}
+}
+
+// LoadNamespace loads a namespace into memory ahead of time, so its first calls answer
+// without a request. It never fails: a failed load is logged, and the misses of that
+// namespace POST as before.
+//
+//   - The default namespace (an empty namespace means it): every language is fetched again
+//     (one `GET /translate/`) and merged into the store, which also refreshes a long running
+//     process with the edits made on the dashboard.
+//   - Any other namespace: one `GET /translate/<lang>?namespace=...` per language, in
+//     parallel. A language already in memory is revalidated with its ETag (a 304 costs no
+//     body and keeps the data), so this also refreshes a namespace. Pass the languages you
+//     serve; none means every supported language except the primary one (whose text is the
+//     key itself). A language the bundle covers, or with custom handlers, is not loaded.
+func (c *Client) LoadNamespace(ctx context.Context, namespace string, languages ...string) {
+	namespace = ResolveNamespace(namespace, c.cfg.DefaultNamespace)
+	if c.isBootNamespace(namespace) {
+		c.refetch(ctx, namespace)
+		return
+	}
+	if !c.lazyEnabled() {
+		c.debugf("LoadNamespace(%q) skipped: custom handlers or no API configured", namespace)
+		return
+	}
+	if len(languages) == 0 {
+		for _, lang := range c.cfg.Languages.Supported {
+			if lang != c.cfg.Languages.Primary {
+				languages = append(languages, lang)
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	seen := map[string]bool{}
+	for _, lang := range languages {
+		if seen[lang] || !IsLang(lang) || !c.isLazyNamespace(namespace, lang) {
+			continue
+		}
+		seen[lang] = true
+		wg.Add(1)
+		go func(lang string) {
+			defer wg.Done()
+			c.loadNamespaceLanguage(ctx, namespace, lang)
+		}(lang)
+	}
+	wg.Wait()
 }

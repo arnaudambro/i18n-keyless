@@ -55,6 +55,8 @@ The service provider is auto-discovered. No code change: `__()`, `@lang`, `trans
 - A line in `lang/{locale}.json` wins over the API. Delete the file to let the API serve it.
 - Usage analytics are on by default, like the node SDK: one `POST
   /translate/last-used-translations` at most every 10 s, after the response, never blocking.
+  It carries only the keys recorded since the last successful POST (once per key per UTC
+  day); a failed POST is resent later.
   `I18N_KEYLESS_USAGE=false` turns them off (the dictionary is then injected with
   `Lang::addLines()`).
 - If the app calls `Lang::handleMissingKeysUsing()` itself, it replaces the package's

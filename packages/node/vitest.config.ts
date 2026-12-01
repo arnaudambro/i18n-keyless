@@ -6,6 +6,7 @@ export default defineConfig({
     environment: "node",
     globals: true,
     include: ["__tests__/**/*.test.ts"],
+    setupFiles: ["__tests__/setup.ts"],
     // the node service keeps a module-level store; each file gets a fresh module registry
     isolate: true,
     coverage: {

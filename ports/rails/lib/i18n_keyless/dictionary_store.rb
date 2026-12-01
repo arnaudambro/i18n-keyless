@@ -130,41 +130,68 @@ module I18nKeyless
       cache.delete(miss_key(miss))
     end
 
-    # The cumulative usage map, `{ namespace => { "key__context" => "YYYY-MM-DD" } }`,
-    # never cleared (the node SDK keeps it for the life of the process; here it
-    # lives in the cache for the life of the cache).
-    def usage
+    # The pending usage map, `{ namespace => { "key__context" => "YYYY-MM-DD" } }`:
+    # the dates recorded and not sent yet (the node SDK's delta). A flush takes
+    # it and empties it (`take_pending_usage`); a failed POST puts its entries
+    # back (`restore_pending_usage`).
+    def pending_usage
       usage = cache.read(usage_key)
       usage.is_a?(Hash) ? usage : {}
     end
 
-    # Merges freshly recorded dates into the stored map. True when a date
-    # changed (a new key, or a key seen on a new day).
-    def merge_usage(recorded)
-      usage = self.usage
-      changed = false
-      recorded.each do |namespace, keys|
-        keys.each do |key, date|
-          next if usage.dig(namespace, key) == date
+    # Adds the keys served during a request to the pending map, once per key
+    # per UTC day across every process: the "recorded today" set lives in the
+    # cache next to the map and is replaced when the day changes. True when at
+    # least one key was new today (a flush is due).
+    def record_usage(recorded)
+      today = Time.now.utc.strftime("%Y-%m-%d")
+      # Cheap path, no lock: most requests only serve keys already recorded today.
+      return false if new_today(recorded_today(today), recorded).empty?
 
-          (usage[namespace] ||= {})[key] = date
-          changed = true
+      with_usage_lock do
+        seen = recorded_today(today)
+        fresh = new_today(seen, recorded)
+        next false if fresh.empty?
+
+        pending = pending_usage
+        fresh.each do |namespace, keys|
+          keys.each do |key, date|
+            (pending[namespace] ||= {})[key] = date
+            (seen[namespace] ||= {})[key] = true
+          end
         end
+        cache.write(usage_key, pending)
+        # Two days: an entry of yesterday never outlives its use, whatever the store.
+        cache.write("#{usage_key}:today", { "day" => today, "keys" => seen }, expires_in: 2 * 86_400)
+        true
       end
-      if changed
-        cache.write(usage_key, usage)
-        cache.write("#{usage_key}:dirty", true)
-      end
-      changed
     end
 
-    # True while the stored map holds changes the API has not received.
-    def usage_dirty?
-      cache.read("#{usage_key}:dirty") ? true : false
+    # Takes the pending map and empties it, under the usage lock: a key
+    # recorded while the POST is in flight waits for the next flush.
+    def take_pending_usage
+      with_usage_lock do
+        pending = pending_usage
+        cache.delete(usage_key) unless pending.empty?
+        pending
+      end
     end
 
-    def clear_usage_dirty
-      cache.delete("#{usage_key}:dirty")
+    # Puts the entries of a failed POST back, without overwriting a date
+    # recorded since (a newer date for the same key is the one to send).
+    def restore_pending_usage(failed)
+      return if failed.nil? || failed.empty?
+
+      with_usage_lock do
+        pending = pending_usage
+        failed.each do |namespace, keys|
+          keys.each do |key, date|
+            current = pending.dig(namespace, key)
+            (pending[namespace] ||= {})[key] = date if current.nil? || current < date
+          end
+        end
+        cache.write(usage_key, pending)
+      end
     end
 
     # Claims the right to POST usage now: false when a POST left less than 10 s ago.
@@ -181,6 +208,47 @@ module I18nKeyless
     end
 
     private
+
+    # The keys recorded today, by namespace (`{ namespace => { key => true } }`).
+    def recorded_today(today)
+      stored = cache.read("#{usage_key}:today")
+      return {} unless stored.is_a?(Hash) && stored["day"] == today && stored["keys"].is_a?(Hash)
+
+      stored["keys"]
+    end
+
+    def new_today(seen, recorded)
+      fresh = {}
+      recorded.each do |namespace, keys|
+        keys.each do |key, date|
+          (fresh[namespace] ||= {})[key] = date unless seen.dig(namespace, key)
+        end
+      end
+      fresh
+    end
+
+    USAGE_LOCK_ATTEMPTS = 40
+    USAGE_LOCK_WAIT = 0.05
+
+    # Runs a read-modify-write of the usage entries under a lock built on
+    # `write(unless_exist: true)` (atomic on the stores `claim_miss` relies
+    # on), so two processes do not lose each other's keys. When the lock is
+    # not free within 2 s it runs unlocked: no worse than the plain
+    # read-modify-write the map always had. The lock expires by itself after
+    # 10 s if its holder dies.
+    def with_usage_lock
+      lock_key = "#{usage_key}:mutex"
+      acquired = false
+      USAGE_LOCK_ATTEMPTS.times do |attempt|
+        acquired = cache.write(lock_key, 1, expires_in: 10, unless_exist: true) ? true : false
+        break if acquired
+
+        sleep(USAGE_LOCK_WAIT) if attempt < USAGE_LOCK_ATTEMPTS - 1
+      end
+      yield
+    ensure
+      cache.delete(lock_key) if acquired
+    end
 
     def miss_key(miss)
       "#{prefix}:#{api_key_hash}:miss:#{Digest::SHA1.hexdigest(miss.id)}"

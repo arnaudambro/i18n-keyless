@@ -1,6 +1,7 @@
 export {
   init,
   getAllTranslationsForAllLanguages,
+  loadNamespace,
   getSupportedLanguages,
   awaitForTranslation,
   awaitForTranslationOrThrow,

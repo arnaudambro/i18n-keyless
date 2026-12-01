@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.9.0
+
+- Lazy namespaces: a namespace other than the default one is no longer one awaited
+  `POST /translate` per string after every restart. The first miss of `(namespace, lang)`
+  downloads that dictionary once (`GET /translate/<lang>?namespace=...`, shared by concurrent
+  callers) and only a string still missing POSTs. A failed load is not retried. Custom
+  handlers, the bundle, the primary language and `force_temporary` never load. A POST answer
+  is cached only for the languages the namespace already loaded, and such a namespace is no
+  longer refetched in every language after a miss.
+- `max_namespaces` (default 1000): those namespaces form an LRU; the least recently used one
+  is dropped with its ETags and loaded again at its next miss. The default namespace stays.
+- `load_namespace(namespace, languages=None)`: loads a namespace ahead of time, or revalidates
+  it with its ETag (default namespace: every language again). Never raises.
+- Usage: only the delta travels. A key is recorded once per UTC day, `flush_usage()` sends the
+  entries recorded since the last successful POST, and a failed POST keeps them for the next.
+
 ## 3.8.2
 
 - Version bump only: aligned with the npm packages (core logs a refused key).

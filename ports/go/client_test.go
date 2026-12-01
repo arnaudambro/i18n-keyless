@@ -117,7 +117,9 @@ func TestHitMissAndCache(t *testing.T) {
 }
 
 func TestContextReplaceAndNamespace(t *testing.T) {
-	script := newScripted(okTranslate(map[string]any{"en": "8 AM"}), okAll(nil, ""))
+	// The "checkout" namespace is lazy: its en dictionary (empty here) is loaded, then the
+	// key it lacks is POSTed.
+	script := newScripted(okAll(nil, ""), okTranslate(map[string]any{"en": "8 AM"}))
 	c, _, _ := newTestClient(t, Config{APIKey: "k"}, script)
 	c.seed("en", map[string]string{"8 heures": "8 hours", "Bonjour {{name}}": "Hello {{name}}"})
 	ctx := context.Background()
@@ -128,12 +130,12 @@ func TestContextReplaceAndNamespace(t *testing.T) {
 		t.Errorf("context miss answered: %q", got)
 	}
 	c.bg.Wait()
-	post := script.requests()[0]
+	post := script.requests()[1]
 	if post.Body["context"] != "time" || post.Body["namespace"] != "checkout" {
 		t.Errorf("body %v", post.Body)
 	}
-	if c.lookup("en", "8 heures__time") != "8 AM" {
-		t.Error("context entry not cached")
+	if c.lookupStored("checkout", "en", "8 heures__time") != "8 AM" || c.lookup("en", "8 heures__time") != "" {
+		t.Error("context entry not cached in its namespace only")
 	}
 	if got := c.T(ctx, "Bonjour {{name}}", "en", WithReplace(map[string]string{"{{name}}": "Ada"})); got != "Hello Ada" {
 		t.Errorf("replace on a hit: %q", got)
@@ -310,7 +312,7 @@ func TestUsageIsRecordedAndFlushedOnce(t *testing.T) {
 	if body["primaryLanguage"] != "fr" || !jsonEqual(body["translationsUsageByNamespace"], want) {
 		t.Errorf("usage body %v", body)
 	}
-	// Cumulative: the map is never cleared, and a same-day call schedules nothing new.
+	// Delta: a same-day call records nothing new, schedules nothing, and sends nothing.
 	c.T(ctx, "Bonjour", "en")
 	c.mu.Lock()
 	timer := c.usageTimer
@@ -321,8 +323,8 @@ func TestUsageIsRecordedAndFlushedOnce(t *testing.T) {
 	if err := c.FlushUsage(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := script.count("POST", "/translate/last-used-translations"); got != 2 {
-		t.Errorf("FlushUsage sent %d", got)
+	if got := script.count("POST", "/translate/last-used-translations"); got != 1 {
+		t.Errorf("FlushUsage with nothing pending sent %d", got-1)
 	}
 
 	off, _, _ := newTestClient(t, Config{APIKey: "k", DisableUsage: true}, newScripted(okAll(nil, "")))

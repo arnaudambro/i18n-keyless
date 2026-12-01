@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -51,8 +52,11 @@ class FakeTransport:
         translation: Optional[Dict[str, Optional[str]]] = None,
         script: Optional[Sequence[Dict[str, Any]]] = None,
         on_request: Optional[Callable[[HttpRequest], Optional[HttpResponse]]] = None,
+        namespaces: Optional[Dict[str, Dict[str, Dict[str, str]]]] = None,
     ) -> None:
         self.all_languages = all_languages if all_languages is not None else {"fr": {}, "en": {}, "es": {}}
+        #: namespace -> language -> dictionary, answered to `GET /translate/<lang>?namespace=`.
+        self.namespaces = namespaces if namespaces is not None else {}
         self.translation = translation if translation is not None else {}
         self.script: List[Dict[str, Any]] = list(script or [])
         self.on_request = on_request
@@ -82,6 +86,13 @@ class FakeTransport:
             key = json.loads(request.body or b"{}").get("key", "")
             return json_response(translate_envelope({lang: key for lang in self.all_languages}))
         if request.method == "GET":
+            lang = path.rsplit("/translate/", 1)[-1]
+            if lang:
+                # One language (the lazy namespace load): a flat dictionary.
+                query = urllib.parse.parse_qs(request.url.split("?", 1)[1] if "?" in request.url else "")
+                namespace = query.get("namespace", ["default"])[0]
+                source = self.namespaces.get(namespace, {}) if namespace != "default" else self.all_languages
+                return json_response(envelope(dict(source.get(lang, {}))))
             return json_response(envelope(self.all_languages))
         return HttpResponse(404, "Not Found")
 

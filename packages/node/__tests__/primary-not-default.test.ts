@@ -45,6 +45,27 @@ describe("a primary language other than the store default", () => {
     expect(service.getSupportedLanguages()).toEqual(["en", "fr"]);
   });
 
+  it("loads a lazy namespace in the target language, never in the primary one", async () => {
+    const { service, api } = await boot();
+    const get = vi
+      .spyOn(api, "fetchTranslationsForOneLanguage")
+      .mockResolvedValue({ ok: true, data: { translations: { Shoe: "Chaussure" } }, error: "", message: "" } as never);
+    const post = vi.spyOn(api, "fetchTranslation");
+
+    await expect(service.awaitForTranslationOrThrow("Shoe", "en", { namespace: "product-1" })).resolves.toBe("Shoe");
+    expect(get).not.toHaveBeenCalled();
+    await expect(service.awaitForTranslationOrThrow("Shoe", "fr", { namespace: "product-1" })).resolves.toBe("Chaussure");
+    expect(get.mock.calls[0][0]).toBe("https://api.i18n-keyless.com/translate/fr?last_refresh=&namespace=product-1");
+    expect(post).not.toHaveBeenCalled();
+
+    // loadNamespace's default languages skip the primary "en", not the store default "fr".
+    get.mockClear();
+    await service.loadNamespace("product-2");
+    expect(get.mock.calls.map((call) => call[0])).toEqual([
+      "https://api.i18n-keyless.com/translate/fr?last_refresh=&namespace=product-2",
+    ]);
+  });
+
   it("before init, the fallback variant returns the source text and calls nothing", async () => {
     const { service, api } = await fresh();
     const spy = vi.spyOn(api, "fetchTranslation");

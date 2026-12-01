@@ -42,6 +42,28 @@ const text = await awaitForTranslationOrFallbackToOriginal('Hello world', lang);
 
 **Always `await`** both functions — even the fallback one — to avoid 429 rate limiting.
 
+## Namespaces
+
+`init` loads `defaultNamespace`. Any other namespace (`product-42`, `ugc-user-7`, …) is
+loaded lazily, one language at a time: its first miss in a language downloads that
+dictionary once (`GET /translate/<lang>?namespace=…`), and later calls are served from
+memory. Only a string the API does not have yet POSTs.
+
+```ts
+await init({ API_KEY, languages, defaultNamespace: 'server', maxNamespaces: 1000 });
+
+// optional: warm a namespace before a burst of calls
+await loadNamespace('product-42', ['en', 'es']);
+
+const [title, size] = await Promise.all([
+  awaitForTranslationOrFallbackToOriginal('Chaussure de course', lang, { namespace: 'product-42' }),
+  awaitForTranslationOrFallbackToOriginal('Taille', lang, { namespace: 'product-42' }),
+]);
+```
+
+`maxNamespaces` (default `1000`) bounds the memory: past it, the least recently used
+namespace is dropped and downloaded again at its next miss.
+
 ## Plurals, ordinals and genders
 
 ```js

@@ -351,8 +351,8 @@ final class TranslationTest extends TestCase
         });
         $this->assertSame([], $this->app->make(KeylessTranslator::class)->pendingUsage());
         $usageKey = 'i18n-keyless:'.substr(sha1('test-key'), 0, 8).':usage';
-        $this->assertSame(gmdate('Y-m-d'), Cache::get($usageKey)['default']['Bonjour'], 'the map stays in the cache');
-        $this->assertFalse((bool) Cache::get($usageKey.':dirty'));
+        $this->assertNull(Cache::get($usageKey), 'sent: nothing is pending');
+        $this->assertSame(gmdate('Y-m-d'), Cache::get($usageKey.':today')['day'], 'the keys are remembered as recorded today');
     }
 
     public function test_usage_posts_are_throttled_to_one_every_10_seconds(): void
@@ -365,26 +365,51 @@ final class TranslationTest extends TestCase
         $this->app->terminate();
         $this->assertSame(1, $this->usageRequests());
 
-        // A second request within 10 s, with a new key: merged, kept, not sent.
+        // A second request within 10 s, with a new key: pending, not sent.
         __('Bienvenue :name');
         $this->app->terminate();
         $this->assertSame(1, $this->usageRequests());
-        $this->assertSame(gmdate('Y-m-d'), Cache::get($usageKey)['default']['Bienvenue :name']);
-        $this->assertTrue((bool) Cache::get($usageKey.':dirty'), 'the change waits for the next slot');
+        $this->assertSame(['default' => ['Bienvenue :name' => gmdate('Y-m-d')]], Cache::get($usageKey), 'only the unsent key is pending');
 
-        // The slot frees up: the whole map leaves, with both keys.
+        // The slot frees up: only the new key leaves (the delta), not the whole history.
         Cache::forget($usageKey.':lock');
         __('Bonjour');
         $this->app->terminate();
         $this->assertSame(2, $this->usageRequests());
-        Http::assertSent(fn (Request $r) => $r->url() === self::USAGE_URL
-            && array_keys($r->data()['translationsUsageByNamespace']['default']) === ['Bonjour', 'Bienvenue :name']);
+        $usagePosts = Http::recorded(fn (Request $r) => $r->url() === self::USAGE_URL)->values();
+        $this->assertSame(['default' => ['Bonjour' => gmdate('Y-m-d')]], $usagePosts[0][0]->data()['translationsUsageByNamespace']);
+        $this->assertSame(['default' => ['Bienvenue :name' => gmdate('Y-m-d')]], $usagePosts[1][0]->data()['translationsUsageByNamespace']);
+        $this->assertNull(Cache::get($usageKey));
 
-        // Nothing changed since: a free slot sends nothing.
+        // Nothing new since: a free slot sends nothing.
         Cache::forget($usageKey.':lock');
         __('Bonjour');
         $this->app->terminate();
         $this->assertSame(2, $this->usageRequests());
+    }
+
+    public function test_a_key_is_recorded_again_the_next_utc_day(): void
+    {
+        $this->fakeApi(['https://api.test/translate/en*' => $this->dictionary()]);
+        $this->app->setLocale('en');
+        $usageKey = $this->usageKey();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-03-01 23:59:00', 'UTC'));
+
+        __('Bonjour');
+        $this->app->terminate();
+        Cache::forget($usageKey.':lock');
+        __('Bonjour');
+        $this->app->terminate();
+        $this->assertSame(1, $this->usageRequests(), 'same UTC day: recorded once');
+
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-03-02 00:01:00', 'UTC'));
+        Cache::forget($usageKey.':lock');
+        __('Bonjour');
+        $this->app->terminate();
+        $this->assertSame(2, $this->usageRequests());
+        $usagePosts = Http::recorded(fn (Request $r) => $r->url() === self::USAGE_URL)->values();
+        $this->assertSame(['default' => ['Bonjour' => '2026-03-01']], $usagePosts[0][0]->data()['translationsUsageByNamespace']);
+        $this->assertSame(['default' => ['Bonjour' => '2026-03-02']], $usagePosts[1][0]->data()['translationsUsageByNamespace']);
     }
 
     public function test_a_failed_usage_post_is_ignored_and_retried_later(): void
@@ -401,13 +426,17 @@ final class TranslationTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(3, $this->usageRequests(), 'a 5xx is retried twice, then given up');
-        $this->assertTrue((bool) Cache::get($usageKey.':dirty'), 'the map is kept for a later request');
+        $this->assertSame(['default' => ['Bonjour' => gmdate('Y-m-d')]], Cache::get($usageKey), 'the failed entries are back in the pending map');
 
+        // Bonjour is not recorded again today, but the failed entry is resent.
         Cache::forget($usageKey.':lock');
         __('Bonjour');
+        __('Bienvenue :name');
         $this->app->terminate();
         $this->assertSame(4, $this->usageRequests());
-        $this->assertFalse((bool) Cache::get($usageKey.':dirty'));
+        Http::assertSent(fn (Request $r) => $r->url() === self::USAGE_URL
+            && $r->data()['translationsUsageByNamespace'] === ['default' => ['Bonjour' => gmdate('Y-m-d'), 'Bienvenue :name' => gmdate('Y-m-d')]]);
+        $this->assertNull(Cache::get($usageKey));
     }
 
     public function test_usage_can_be_disabled(): void

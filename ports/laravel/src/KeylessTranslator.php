@@ -23,8 +23,9 @@ use I18nKeyless\Laravel\Jobs\TranslateMissingKeys;
  * With usage reporting on (the default, like the node SDK), the dictionary is
  * NOT injected with `addLines`: every `__()` call in a non-primary locale is
  * served by the missing-key handler, so the date each key was last served is
- * recorded and POSTed to /translate/last-used-translations after the response,
- * at most once every 10 s across processes.
+ * recorded once per UTC day in a pending map in the cache, and that delta is
+ * POSTed to /translate/last-used-translations after the response, at most
+ * once every 10 s across processes.
  */
 final class KeylessTranslator
 {
@@ -237,7 +238,7 @@ final class KeylessTranslator
         if (! $this->usageEnabled || $lookupKey === '') {
             return;
         }
-        $this->usage[$namespace][$lookupKey] = gmdate('Y-m-d');
+        $this->usage[$namespace][$lookupKey] = \Illuminate\Support\Carbon::now('UTC')->format('Y-m-d');
     }
 
     /** @return array<string, array<string, string>> */
@@ -295,9 +296,11 @@ final class KeylessTranslator
     }
 
     /**
-     * Merges this request's usage dates into the stored map, then POSTs the
-     * whole map when it holds unsent changes and no POST left in the last 10 s.
-     * Fire and forget: a failure keeps the changes for a later request.
+     * Adds this request's keys to the pending map in the cache (once per key
+     * per UTC day, across processes), then, when the map is not empty and no
+     * POST left in the last 10 s, takes it, empties it and POSTs it: only the
+     * delta travels, like the node SDK. A failed POST (an error or ok false)
+     * puts its entries back for a later request. Fire and forget.
      */
     private function flushUsage(): void
     {
@@ -308,14 +311,22 @@ final class KeylessTranslator
         }
         try {
             if ($recorded !== []) {
-                $this->store->mergeUsage($recorded);
+                $this->store->recordUsage($recorded);
             }
-            if (! $this->store->isUsageDirty() || ! $this->store->claimUsageSlot()) {
+            if ($this->store->pendingUsage() === [] || ! $this->store->claimUsageSlot()) {
                 return;
             }
-            $result = $this->api->sendUsage($this->primary, $this->store->usage());
-            if ($result['ok']) {
-                $this->store->clearUsageDirty();
+            $taken = $this->store->takePendingUsage();
+            if ($taken === []) {
+                return;
+            }
+            $sent = false;
+            try {
+                $sent = $this->api->sendUsage($this->primary, $taken)['ok'];
+            } finally {
+                if (! $sent) {
+                    $this->store->restorePendingUsage($taken);
+                }
             }
         } catch (\Throwable) {
             // Analytics must never affect the response.

@@ -19,7 +19,8 @@ use Throwable;
  * 200 body; no retry on any other status; nothing ever thrown.
  *
  * Usage analytics (POST /translate/last-used-translations) follow the node
- * SDK: the cumulative map is POSTed, at most once every 10 s.
+ * SDK: only the pending delta is POSTed (the keys recorded since the last
+ * successful POST, once per key per UTC day), at most once every 10 s.
  */
 final class ApiClient
 {
@@ -27,7 +28,7 @@ final class ApiClient
      * Sent as the `Version` header. The API reads its major to pick the wire
      * dialect: >= 3 means the v3 language codes ("zh-Hans", "cs").
      */
-    public const VERSION = '3.8.2';
+    public const VERSION = '3.9.0';
 
     /**
      * Sent as the `sdk` header. `laravel` is registered on the API as a server
@@ -101,8 +102,8 @@ final class ApiClient
     }
 
     /**
-     * POST /translate/last-used-translations: the cumulative usage map. An
-     * empty map is never sent. Same network policy as every other call.
+     * POST /translate/last-used-translations: the pending usage delta (see
+     * DictionaryStore::takePendingUsage). An empty map is never sent. Same network policy as every other call.
      *
      * @param  array<string, array<string, string>>  $usageByNamespace
      * @return array{ok: bool, sent: bool, error: ?string}

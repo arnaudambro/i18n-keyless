@@ -171,7 +171,7 @@ final class ApiErrorsTest extends TestCase
             ->once();
     }
 
-    public function test_a_usage_post_answered_ok_false_keeps_the_map_dirty(): void
+    public function test_a_usage_post_answered_ok_false_keeps_the_entries_pending(): void
     {
         Log::spy();
         Http::fake([
@@ -184,7 +184,7 @@ final class ApiErrorsTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(1, $this->usageRequests());
-        $this->assertTrue((bool) Cache::get($this->usageKey().':dirty'));
+        $this->assertSame(['default' => ['Bonjour' => gmdate('Y-m-d')]], Cache::get($this->usageKey()));
         Log::shouldHaveReceived('warning')->with('i18n-keyless: Your plan ends soon')->once();
         Log::shouldHaveReceived('warning')->with('i18n-keyless: send translations usage error: quota exceeded')->once();
     }
@@ -210,7 +210,7 @@ final class ApiErrorsTest extends TestCase
         $this->assertSame(2, $this->usageRequests());
         Sleep::assertNeverSlept();
         Log::shouldHaveReceived('warning')->with('i18n-keyless: send translations usage error: Forbidden')->once();
-        $this->assertTrue((bool) Cache::get($this->usageKey().':dirty'));
+        $this->assertSame(['default' => ['Bonjour' => gmdate('Y-m-d')]], Cache::get($this->usageKey()));
     }
 
     public function test_a_dictionary_with_ok_false_or_a_message_is_handled(): void

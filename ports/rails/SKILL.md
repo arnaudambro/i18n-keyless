@@ -61,6 +61,8 @@ signatures; the `i18nk` helper is mixed into views, controllers, mailers and job
 - A line in `config/locales/{locale}.yml` wins over the API. Delete it to let the API serve it.
 - Usage analytics are on by default, like the node SDK: one `POST
   /translate/last-used-translations` at most every 10 s, after the response, never blocking.
+  It carries only the keys recorded since the last successful POST (once per key per UTC
+  day); a failed POST is resent later.
   `I18N_KEYLESS_USAGE=false` turns them off.
 - Use a shared cache store in production (Redis, Memcached, the database): the miss guard
   and the usage lock live in `Rails.cache`, and a `:memory_store` is per process.

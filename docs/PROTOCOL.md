@@ -758,7 +758,7 @@ in-memory. The stored cursor is only used by the in-session `empty` refetch. A b
 | Key / value | `storageKeyFor(key, context)` → UTC date `YYYY-MM-DD`, under `resolveNamespace(...)` | same |
 | Persisted | yes, JSON under `i18n-keyless-translations-usage` | no |
 | Sent when | **once per `init`**, right after hydration, when the map is non-empty | on a **10000 ms debounce** after a key's date changes; the timer must not keep the process alive |
-| After a successful send | the map is cleared and the storage value set to `""` | the map is never cleared (cumulative) |
+| After a successful send | the map is cleared and the storage value set to `""` | the sent entries leave the pending map (only the delta travels); a failed send puts them back without overwriting a newer date. A key is recorded once per UTC day (a "recorded today" set, emptied when the day changes) |
 | Suppressed | when `typeof window === "undefined"` or `config.ssr === true`: neither recorded nor sent | never |
 
 Rule as a function (`isUsageReportingEnabled(runtime)`): usage is active unless the runtime
@@ -919,13 +919,14 @@ Vectors: `storage-keys.json` (replayed by the wrapper packages).
 
 | Aspect | Node SDK |
 | --- | --- |
-| Store | in memory: `translations[lang][storageKey]`, one flat map per language, no namespace dimension |
+| Store | in memory. `defaultNamespace`, the bundle and the `handleTranslate` answers: `translations[lang][storageKey]`, one flat map per language. Every other namespace: its own bucket `{ loaded languages, translations[lang][storageKey], ETag per language }`, in an LRU bounded by `maxNamespaces` (default `1000`; the least recently used bucket is dropped with its ETags). Lookup reads the bucket first, then the flat map |
+| Lazy namespace load (3.9.0) | on a miss of `(namespace, lang)` where the namespace is not `defaultNamespace`, the bundle does not cover the pair, no custom handler is configured and `forceTemporary[lang]` is not set: `GET /translate/<lang>?last_refresh=&namespace=<ns>` once (concurrent callers share it; a known ETag is replayed), merged into the bucket, then the key is looked up again; only a key still missing goes on to `POST /translate`. A failed load marks the language loaded anyway, so the misses POST one by one instead of retrying the GET. The source-language short-circuit runs first and never loads. `loadNamespace(ns, languages?)` runs the same load ahead of time (default: supported minus primary), revalidating a loaded language with its ETag; for `defaultNamespace` it refetches `GET /translate/` into the flat map |
 | Boot | `init` awaits `GET /translate/` for `config.defaultNamespace`, merges every known language; never stores the cursor. With `bundle` (section 7.4): every `(namespace, lang)` of the manifest is loaded and merged first, and the boot fetch is skipped when the manifest covers `defaultNamespace` |
 | Resolution | `awaitForTranslationOrThrow(key, lang, options)`: async. Empty key returns `""`. Primary (or origin) language returns `applyReplace(key)` unless `forceTemporary[lang]` is set. Hit returns `applyReplace(translation)`. Miss: `handleTranslate(key)` when configured, else `POST /translate`, then returns `applyReplace(data.translation[lang] || key)`. `awaitForTranslationOrFallbackToOriginal` is the same resolution but never rejects: a failed POST returns `applyReplace(key)`. `awaitForTranslation` is a deprecated alias of `awaitForTranslationOrThrow`. |
 | Dedupe | in-flight map keyed by `namespace + ":" + storageKey + ":" + (originLanguage ?? "")`, never for `forceTemporary` calls; plus the shared queue's `empty` event refetches `GET /translate/` per recorded namespace |
-| Cache after POST | the flat keys of `data.translation` are merged into the store for every known language (unknown keys and empty values dropped). The flat key `id` is the numeric row id, not Indonesian (section 4.1): see section 15, item 9 |
+| Cache after POST | `defaultNamespace`: the flat keys of `data.translation` are merged into the flat map for every known language (unknown keys and empty values dropped). Another namespace: only the languages its bucket already loaded, plus the language of the caller. The flat key `id` is the numeric row id, not Indonesian (section 4.1): see section 15, item 9 |
 | Errors | a failed POST **rejects** with `i18n-keyless: FATAL: awaitForTranslationOrThrow failed for key "<key>". ...` and the original error as `cause`; an unhandled rejection terminates the process by design. `awaitForTranslationOrFallbackToOriginal` swallows the same error after logging it and returns the key |
-| Usage | recorded on every call, flushed on a 10000 ms debounce, never cleared |
+| Usage | recorded once per key per UTC day, flushed on a 10000 ms debounce; each POST carries only the entries not sent yet (section 9) |
 | Identity | `sdk: node`, no `unique_id`; the echoed `uniqueId` is ignored |
 | `unpersistedNamespace` | no effect except that usage is not recorded |
 

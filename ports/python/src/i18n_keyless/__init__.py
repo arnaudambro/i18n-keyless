@@ -31,6 +31,7 @@ from .bundle import (
 )
 from .client import (
     CONCURRENCY,
+    DEFAULT_MAX_NAMESPACES,
     USAGE_FLUSH_MS,
     Config,
     I18nKeyless,
@@ -56,6 +57,7 @@ __all__ = [
     "AVAILABLE_LANGS",
     "CONCURRENCY",
     "DEFAULT_API_URL",
+    "DEFAULT_MAX_NAMESPACES",
     "DEFAULT_NAMESPACE",
     "MAX_ATTEMPTS",
     "RETRY_DELAYS_MS",
@@ -81,6 +83,7 @@ __all__ = [
     "get_supported_languages",
     "init",
     "is_lang",
+    "load_namespace",
     "merge_bundle_with_storage",
     "queue_id_for",
     "read_manifest",
@@ -168,6 +171,16 @@ def t_or_raise(
 def flush_usage() -> Optional[Dict[str, Any]]:
     """Send the usage analytics now. Call it before a script exits."""
     return client.flush_usage()
+
+
+def load_namespace(namespace: str, languages: Optional[Sequence[str]] = None) -> None:
+    """Load a namespace ahead of its first call. Never raises: a failure is logged.
+
+    The default namespace is fetched again in every language; another one is fetched one
+    language at a time (by default every supported language but the primary one), each
+    revalidated with its ETag when already in memory.
+    """
+    client.load_namespace(namespace, languages)
 
 
 def wait_idle(timeout: Optional[float] = None) -> None:

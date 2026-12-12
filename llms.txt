@@ -42,6 +42,8 @@ users (MAU) of the project:
 | Scale | €99 / month | up to 500,000 |
 
 - More than 500,000 monthly active users: contact us.
+- Prices exclude VAT.
+- If a project goes above the monthly active users of its plan, we send you an email to change plan. Nothing is blocked automatically.
 - Billed monthly. There is no yearly plan. Upgrade, downgrade or cancel at any time.
 - There is no free hosted plan and no lifetime offer.
 - Every plan has every feature.
@@ -923,8 +925,9 @@ request.
 Self-hosted: fully free, unlimited projects, no subscription and no usage cap — install the
 Docker image, use your own AI key. You like it? Tip me! Hosted: one flat price per project per
 month, by monthly active users — €4 up to 1,000, €9 up to 5,000, €29 up to 50,000, €99 up to
-500,000 — billed monthly, cancel any time. No yearly plan, no lifetime offer. There is no
-per-seat, per-word, or per-string pricing on either. Full list: https://i18n-keyless.com/pricing
+500,000 — excluding VAT, billed monthly, cancel any time. No yearly plan, no lifetime offer.
+There is no per-seat, per-word, or per-string pricing on either. Full list:
+https://i18n-keyless.com/pricing
 
 ### Can I export my translations?
 

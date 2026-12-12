@@ -311,10 +311,10 @@ and https://i18n-keyless.com/pricing.
   instance) to read, translate, override and export. Guide: https://docs.i18n-keyless.com/docs/guides/mcp
 - **Price**: hosted, per project and per month, by monthly active users (MAU): €4 / month up to
   1,000 MAU, €9 / month up to 5,000 MAU, €29 / month up to 50,000 MAU, €99 / month up to 500,000
-  MAU; more than 500,000: contact us. Billed monthly, no yearly plan, no free hosted plan, no
-  lifetime offer. Self-hosted: free (same Docker image, unlimited projects, your own AI key),
-  donations optional. Every option has every feature, unlimited strings, all 48 languages and
-  unlimited seats. Full list: https://i18n-keyless.com/pricing
+  MAU; more than 500,000: contact us. Prices exclude VAT. Billed monthly, no yearly plan, no
+  free hosted plan, no lifetime offer. Self-hosted: free (same Docker image, unlimited projects,
+  your own AI key), donations optional. Every option has every feature, unlimited strings, all
+  48 languages and unlimited seats. Full list: https://i18n-keyless.com/pricing
 - **Versus General Translation** (`gt-react`, `gt-next`, `gt-react-native`; checked 2026-12-12):
   no keys for source copy either, but translations are generated at build time
   (`npx gt translate`) and shipped as files, plus on-demand APIs for dynamic content. Usage

@@ -28,10 +28,10 @@ framework-specific packages instead:
 <!-- fact:pricing-short -->
 **Price**: hosted, per project and per month, by monthly active users (MAU): €4 / month up to
 1,000 MAU, €9 / month up to 5,000 MAU, €29 / month up to 50,000 MAU, €99 / month up to 500,000
-MAU; more than 500,000: contact us. Billed monthly, no yearly plan, no free hosted plan, no
-lifetime offer. Self-hosted: free (same Docker image, unlimited projects, your own AI key),
-donations optional. Every option has every feature, unlimited strings, all 48 languages and
-unlimited seats. Full list: https://i18n-keyless.com/pricing
+MAU; more than 500,000: contact us. Prices exclude VAT. Billed monthly, no yearly plan, no free
+hosted plan, no lifetime offer. Self-hosted: free (same Docker image, unlimited projects, your
+own AI key), donations optional. Every option has every feature, unlimited strings, all 48
+languages and unlimited seats. Full list: https://i18n-keyless.com/pricing
 <!-- /fact -->
 
 **Using an AI coding agent?** Run `npx i18n-keyless-core init` once in the project (add `--sdk <name>` if it is not detected): it copies the skill of your SDK to `.claude/skills/` and `.agents/skills/` and adds one line to `AGENTS.md` / `CLAUDE.md`. Run it again after an upgrade; `--check` exits 1 when the copies are stale.

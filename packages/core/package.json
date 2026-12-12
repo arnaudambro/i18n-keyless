@@ -1,6 +1,6 @@
 {
   "name": "i18n-keyless-core",
-  "description": "Keyless i18n engine — the source text is the key. Shared by all i18n-keyless SDKs.",
+  "description": "Keyless i18n engine \u2014 the source text is the key. Shared by all i18n-keyless SDKs.",
   "private": false,
   "version": "3.9.0",
   "license": "MIT",
@@ -8,6 +8,9 @@
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "i18n-keyless-core": "./bin/i18n-keyless-core.mjs"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -21,12 +24,14 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "bin",
+    "skills"
   ],
   "scripts": {
-    "prepublishOnly": "rm -rf ./dist && tsc --project tsconfig.json && npm run test && npm pack",
+    "prepublishOnly": "rm -rf ./dist && tsc --project tsconfig.json && node bin/copy-skills.mjs && npm run test && npm pack",
     "test": "vitest run",
-    "postpublish": "rm -f *.tgz",
+    "postpublish": "rm -f *.tgz && rm -rf ./skills",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
   },

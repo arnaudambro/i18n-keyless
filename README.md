@@ -6,15 +6,37 @@ Welcome to **i18n-keyless**! 🚀 This package provides a seamless way to handle
 
 [Try it by yourself in this Stackblitz](https://stackblitz.com/edit/vitejs-vite-ttaib9fx?file=src%2FApp.tsx)
 
+**Key features:**
+
+<!-- fact:key-features -->
+- **No keys, no translation files**: the source string is the key. Wrap it, and the AI translates it at runtime into any of 48 languages.
+- **Offline first launch**: ship the translations inside the app. Export them with `GET /translate/bundle` or the MCP tool `export_bundle`, commit the JSON files, pass them to the SDK at init (`bundle`, or the bundle option of a port).
+- **User-generated content**: translate text your users write, at runtime, with `originLanguage`.
+- **Human review**: a manual override that the AI never rewrites (dashboard, or the MCP tool `override_translation`), and a per-cell "reviewed" mark in the dashboard.
+- **Self-hosting**: the same Docker image as the hosted service, free, with your own AI key.
+- **MCP server**: AI agents read and edit the translations through OAuth.
+<!-- /fact -->
+
+Using an AI coding agent? Run `npx i18n-keyless-core init` in your project once: it copies the
+skill of your SDK where agents read it ([details](#-using-an-ai-coding-agent)).
+
 **The short version, for anyone evaluating it:**
 
 - **Open.** Every SDK in this repository is MIT. The server behind i18n-keyless.com — API, dashboard, MCP server — is public under the Elastic License 2.0 ([ambroselli-io/i18n-keyless-server](https://github.com/ambroselli-io/i18n-keyless-server)) and runs as one Docker image on your own machine: [self-hosting](#-self-hosting-the-server). The wire protocol is [documented](./docs/PROTOCOL.md).
-- **Price.** Hosted: one flat price per project per month, by monthly active users, from €4 ([pricing](https://i18n-keyless.com/#pricing)). Self-hosted: fully free, unlimited projects, donations optional ([details](https://i18n-keyless.com/self-hosted)). Your own AI key in both cases (translations cost is really cheap, like 1c for 10k strings).
 - **Your data.** One "Export JSON" click in the dashboard downloads every translation of a project.
 - **Plurals.** All CLDR plural categories for every language (Russian 4 forms, Arabic 6, Polish 4), ordinals and gender/select — the model writes the branches, validated against `Intl.PluralRules`. [Plurals and genders](https://docs.i18n-keyless.com/docs/guides/plurals-and-genders).
 - **Offline.** Users see the source language instead of a broken key. Or [export a precompiled bundle](https://docs.i18n-keyless.com/docs/guides/precompiled-bundle) at build time: no API call, no network dependency.
 - **Scope.** AI translation, with a manual override in the dashboard, and a per-cell "reviewed" mark. Read [what it does not do](#-what-i18n-keyless-does-not-do) before choosing.
 - **Compared** with Crowdin, Lokalise, Phrase, Tolgee and i18next, prices dated: [the comparison](https://docs.i18n-keyless.com/docs/comparison). The [FAQ](https://docs.i18n-keyless.com/docs/faq) has the rest.
+
+<!-- fact:pricing-short -->
+**Price**: hosted, per project and per month, by monthly active users (MAU): €4 / month up to
+1,000 MAU, €9 / month up to 5,000 MAU, €29 / month up to 50,000 MAU, €99 / month up to 500,000
+MAU; more than 500,000: contact us. Billed monthly, no yearly plan, no free hosted plan, no
+lifetime offer. Self-hosted: free (same Docker image, unlimited projects, your own AI key),
+donations optional. Every option has every feature, unlimited strings, all 48 languages and
+unlimited seats. Full list: https://i18n-keyless.com/pricing
+<!-- /fact -->
 
 ---
 
@@ -41,7 +63,7 @@ these fits your tool:
 
 | What | Where | For |
 | --- | --- | --- |
-| **Agent Skill** | [`skills/i18n-keyless/SKILL.md`](./skills/i18n-keyless/SKILL.md) | Claude Code, Claude.ai, and any tool that reads `SKILL.md`. Copy the folder into `.claude/skills/` of your project. |
+| **Agent Skill** | `npx i18n-keyless-core init` in your project ([`skills/i18n-keyless/SKILL.md`](./skills/i18n-keyless/SKILL.md) and one per SDK) | Claude Code, Codex, Cursor and any tool that reads `.claude/skills/`, `.agents/skills/` or `AGENTS.md`. The command copies the skill of your SDK into both folders and adds one line to `AGENTS.md` / `CLAUDE.md`. Run it again after an upgrade; `--check` for CI. A skill left in `node_modules` is never read. |
 | **llms.txt** | [`llms.txt`](./llms.txt), also served at [docs.i18n-keyless.com/llms.txt](https://docs.i18n-keyless.com/llms.txt) | The whole documentation as one pasteable Markdown file — Cursor, ChatGPT, Windsurf, Copilot. |
 | **Context7** | `use context7` in your prompt | Live docs injected into the context window through the Context7 MCP server. |
 | **MCP server** | `claude mcp add --transport http i18n-keyless https://app.i18n-keyless.com/mcp` | Your agent operates the project: list missing translations, fix one, change languages, create a project. OAuth, no key to paste. [Guide](https://docs.i18n-keyless.com/docs/guides/mcp). |
@@ -295,9 +317,8 @@ At $100/hour, 1 000 keys cost $1 700 in developer time alone — before you pay 
 translation platform.
 
 With [i18n-keyless.com](https://i18n-keyless.com), the same 1 000 keys cost a flat price per
-project per month, from €4
-([pricing](https://i18n-keyless.com/#pricing)) — or fully free,
-[self-hosted](https://i18n-keyless.com/self-hosted).
+project per month, by monthly active users ([pricing](https://i18n-keyless.com/pricing)) — or
+fully free, [self-hosted](https://i18n-keyless.com/self-hosted).
 
 Building your own equivalent system is possible, but it took 1.5 days with AI assistance to
 reach production quality. That system would need: AI translation, multi-language storage,

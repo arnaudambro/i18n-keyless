@@ -37,3 +37,6 @@ dist-ssr
 # Source of truth: skills/i18n-keyless/SKILL.md
 react/SKILL.md
 node/SKILL.md
+
+# Every SDK skill, flattened into core at publish time (bin/copy-skills.mjs).
+core/skills/

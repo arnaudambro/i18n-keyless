@@ -65,6 +65,11 @@ kind of change, the places to touch and the test that fails when one is forgotte
 
 ## Never edit here
 
+- The blocks between `<!-- fact:NAME -->` and `<!-- /fact -->` in every `SKILL.md` and README
+  (`pricing-short`, `key-features`, `evaluate`) are written by `npm run docs:sync` in the
+  `i18n-keyless-saas` repository from `app-tanstack/src/utils/product-facts.ts`. Edit the
+  prose around them freely; change the facts there.
+
 - `llms.txt` at the root is a mirror, written by `npm run docs:sync` in the `i18n-keyless-saas`
   repository. Change the source there.
 

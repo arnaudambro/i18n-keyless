@@ -16,6 +16,15 @@ fails the moment the two differ.
 It lives here because this is the only public repository of the two: it is the copy
 Context7 indexes (see `context7.json`) and the copy an agent reaches after cloning the SDK.
 
+The `<!-- fact:NAME -->` … `<!-- /fact -->` blocks inside the `SKILL.md` files and the
+READMEs (the price list, the key features, the evaluation answers) are written by the same
+`docs:sync` from `app-tanstack/src/utils/product-facts.ts` in the other repository; edit the
+prose around them, never the blocks.
+
+`npx i18n-keyless-core init` (`packages/core/bin/`) copies the right skill into a user's
+project (`.claude/skills/`, `.agents/skills/`, one line in `AGENTS.md` / `CLAUDE.md`).
+`prepublishOnly` of core flattens every skill into `packages/core/skills/<sdk>/` (gitignored).
+
 `skills/i18n-keyless/SKILL.md` **is** a source and is edited here. It is copied into
 `packages/react/` and `packages/node/` by `prepublishOnly`, removed by `postpublish`, and
 `packages/.gitignore` keeps the copies out of git. Its prose is held to the SDK by the

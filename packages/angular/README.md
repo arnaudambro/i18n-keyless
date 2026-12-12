@@ -1,5 +1,27 @@
 # i18n-keyless-angular
 
+**Key features:**
+
+<!-- fact:key-features -->
+- **No keys, no translation files**: the source string is the key. Wrap it, and the AI translates it at runtime into any of 48 languages.
+- **Offline first launch**: ship the translations inside the app. Export them with `GET /translate/bundle` or the MCP tool `export_bundle`, commit the JSON files, pass them to the SDK at init (`bundle`, or the bundle option of a port).
+- **User-generated content**: translate text your users write, at runtime, with `originLanguage`.
+- **Human review**: a manual override that the AI never rewrites (dashboard, or the MCP tool `override_translation`), and a per-cell "reviewed" mark in the dashboard.
+- **Self-hosting**: the same Docker image as the hosted service, free, with your own AI key.
+- **MCP server**: AI agents read and edit the translations through OAuth.
+<!-- /fact -->
+
+<!-- fact:pricing-short -->
+**Price**: hosted, per project and per month, by monthly active users (MAU): €4 / month up to
+1,000 MAU, €9 / month up to 5,000 MAU, €29 / month up to 50,000 MAU, €99 / month up to 500,000
+MAU; more than 500,000: contact us. Billed monthly, no yearly plan, no free hosted plan, no
+lifetime offer. Self-hosted: free (same Docker image, unlimited projects, your own AI key),
+donations optional. Every option has every feature, unlimited strings, all 48 languages and
+unlimited seats. Full list: https://i18n-keyless.com/pricing
+<!-- /fact -->
+
+**Using an AI coding agent?** Run `npx i18n-keyless-core init` once in the project (Node.js required): it copies this SDK's skill to `.claude/skills/` and `.agents/skills/`, where agents read it, and adds one line to `AGENTS.md` / `CLAUDE.md`. Run it again after an upgrade.
+
 ```bash
 npm install i18n-keyless-angular
 ```

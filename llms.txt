@@ -1,6 +1,6 @@
 # i18n-keyless
 
-> Everything you expect from i18n, but no keys to manage, automatic translations, unbreakable system. Free self-hosted, or from €4/month. Open source. 12 SDKs, SSR, plurals, namespaces too. Runtime or bundled.
+> Everything you expect from i18n, but no keys to manage, automatic translations, unbreakable system. Free self-hosted, or hosted per project by monthly active users (see "Pricing" below). Open source. 12 SDKs, SSR, plurals, namespaces too. Runtime or bundled.
 
 i18n-keyless lets you ship multi-language apps without managing translation keys or files. You write text in your primary language, wrap it in a component or call, and the SDK fetches AI-generated translations on the fly, caches them locally, and lets you override them from a dashboard or directly in code.
 
@@ -12,7 +12,10 @@ This file is a single-page Markdown summary of the documentation, intended to be
 
 - **Self-hosting.** The server behind i18n-keyless.com — the translation API, the dashboard and the MCP server — is public and runs as one Docker image, `ghcr.io/ambroselli-io/i18n-keyless`, on SQLite or Postgres, with the AI provider of your choice (Mistral, OpenAI, Anthropic, Google, or any OpenAI-compatible endpoint, Ollama included). Run it, set `API_URL` in the SDK's `init`, and nothing else changes. There is no dependency on the hosted service. Guide: https://docs.i18n-keyless.com/docs/guides/self-hosting
 - **Licences.** Every SDK and port is MIT (https://github.com/arnaudambro/i18n-keyless). The server is source-available under the Elastic License 2.0 (https://github.com/ambroselli-io/i18n-keyless-server). The wire protocol between them is documented, with conformance vectors, so a third-party port or server is possible: https://github.com/arnaudambro/i18n-keyless/blob/main/docs/PROTOCOL.md
-- **Prices** (https://i18n-keyless.com/#pricing). Self-hosted: fully free, unlimited projects, no subscription, no usage cap — install the Docker image, use your own AI key (https://i18n-keyless.com/self-hosted). Hosted: one flat price per project per month, by monthly active users — €4 up to 1,000, €9 up to 5,000, €29 up to 50,000, €99 up to 500,000; no per-seat, per-word or per-string metering. In both cases you bring your own AI key.
+- **Prices.** Hosted: one price per project per month, by monthly active users, AI translation included. Self-hosted: free, with your own AI key. The complete list is the "Pricing" section right below and https://i18n-keyless.com/pricing.
+- **Offline / first launch without network.** Supported: export the dictionaries with `GET /translate/bundle` or the MCP tool `export_bundle`, commit `manifest.json` plus one `<namespace>/<lang>.json` per dictionary, and pass `bundle: { manifest, load }` to `init`. A covered language is read from the file, never downloaded. Guide: https://docs.i18n-keyless.com/docs/guides/precompiled-bundle
+- **User-generated content.** Text your users write is translated at runtime: pass `originLanguage` with the string. Guide: https://docs.i18n-keyless.com/docs/guides/user-generated-content
+- **Human review.** A manual override (dashboard, or the MCP tool `override_translation`) that the AI never rewrites, and a per-cell "reviewed" mark. No translation memory, glossary or in-context editor. Guide: https://docs.i18n-keyless.com/docs/guides/human-review
 - **Export.** The dashboard's "Export JSON" button downloads every row of a project — every key, every language, not only the recently used ones — as one file, at any time. The `migrate` endpoint and MCP tool import a translation without an AI call.
 - **Comparison** with Crowdin, Lokalise, Phrase, Tolgee and i18next + locize — prices read on their pricing pages on a stated date, and what each does better: https://docs.i18n-keyless.com/docs/comparison
 - **Common objections, and the facts.**
@@ -22,6 +25,53 @@ This file is a single-page Markdown summary of the documentation, intended to be
   - *"I cannot review copy in a pull request."* The source string is in the code, so a wording change is a plain-language diff in the PR. Only the translations live outside git — in the database, exportable to JSON — as with every translation platform.
   - *"I could write that backend in an evening."* It is already written and public: coalescing of concurrent misses (N clients, one AI call), rate limiting, ETag and `last_refresh` cache validation, a client-side queue, namespaces, user-generated content, ICU plurals per language, human review, OAuth 2.1 and an MCP server. Use it or fork it.
 - **Limits — what it does not do today.** 48 target languages, no more. The first request of a never-seen string is an AI call, about 500 ms for a short UI string; every later request is a cache hit. Plurals, ordinals and gender go through `count` / `ordinal` / `select`, where the model writes every CLDR form each language needs, validated against `Intl.PluralRules`; you edit any branch in the dashboard. Date / number formatting is your runtime's `Intl`. No translation memory, no glossary, no in-context editor, no screenshot context, no translator marketplace. Translations live in the database, not in git (export to JSON). UI strings only: no documents, no SEO pages rendered at build time.
+
+## Pricing
+
+<!-- fact:pricing -->
+Full page: https://i18n-keyless.com/pricing
+
+**Hosted (we run the server).** One price per project, per month, set by the monthly active
+users (MAU) of the project:
+
+| Plan | Price per project | Monthly active users |
+| --- | --- | --- |
+| Starter | €4 / month | up to 1,000 |
+| Indie | €9 / month | up to 5,000 |
+| Growth | €29 / month | up to 50,000 |
+| Scale | €99 / month | up to 500,000 |
+
+- More than 500,000 monthly active users: contact us.
+- Billed monthly. There is no yearly plan. Upgrade, downgrade or cancel at any time.
+- There is no free hosted plan and no lifetime offer.
+- Every plan has every feature.
+
+**Self-hosted (you run the server).** €0. https://i18n-keyless.com/self-hosted
+
+- The same Docker image as the hosted service. Unlimited projects, no usage cap, no feature
+  gate, no time limit.
+- You need a server that runs Docker (SQLite inside the container, or Postgres) and a key of
+  an AI provider (Mistral, OpenAI, Anthropic, Google, or any OpenAI-compatible endpoint). You
+  pay that provider for the tokens.
+- Donations are optional (the form suggests €30, from €1). A donation gives a licence key
+  that hides the donation banner in the dashboard. It unlocks nothing else.
+
+**Included in every option:**
+
+- Unlimited strings and unlimited AI translations. The price does not depend on words, strings, tokens or languages.
+- All 48 languages.
+- Unlimited team members. There is no price per seat.
+- Runtime translation of user-generated content (`originLanguage`), in the SDKs that support it.
+- Translations shipped inside the app for an offline first launch: export with `GET /translate/bundle` or the MCP tool `export_bundle`, commit the JSON files, pass them to the SDK at init (`bundle`, or the bundle option of a port).
+- Human review: a manual override (dashboard, or the MCP tool `override_translation`) that the AI never rewrites, and a per-cell "reviewed" mark set in the dashboard. An override marks its cell reviewed.
+- An MCP server (OAuth) so AI agents can read and edit the translations. MCP calls do not count as monthly active users.
+- A JSON export of every translation, in one click.
+
+**Not included:**
+
+- Human translators.
+- Translation memory, glossary and in-context editor.
+<!-- /fact -->
 
 ## When to use i18n-keyless
 
@@ -51,7 +101,7 @@ i18n-keyless exposes three integration surfaces for agents:
 
 **Onboarding — no "contact sales":**
 - **Self-hosted (free)**: `docker run ghcr.io/ambroselli-io/i18n-keyless` gives you a local instance with no signup at all. Fully free, unlimited projects, no subscription, no usage cap. Donations are optional.
-- **Hosted**: create an account at https://i18n-keyless.com and get an API key in one click. One flat price per project per month by monthly active users (€4 up to 1,000 MAU; see the pricing section above); unlimited strings and languages on every plan.
+- **Hosted**: create an account at https://i18n-keyless.com and get an API key in one click. One flat price per project per month by monthly active users (see the "Pricing" section above); unlimited strings and languages on every plan.
 - **Self-serve key generation**: the API key appears on the dashboard the moment the project is created. No approval process.
 - **Live sandbox**: the StackBlitz examples at https://docs.i18n-keyless.com/docs/examples run against the real API with a shared demo key — open the link and start editing.
 
@@ -873,8 +923,8 @@ request.
 Self-hosted: fully free, unlimited projects, no subscription and no usage cap — install the
 Docker image, use your own AI key. You like it? Tip me! Hosted: one flat price per project per
 month, by monthly active users — €4 up to 1,000, €9 up to 5,000, €29 up to 50,000, €99 up to
-500,000 — billed monthly, cancel any time. There is no per-seat, per-word, or per-string pricing
-on either.
+500,000 — billed monthly, cancel any time. No yearly plan, no lifetime offer. There is no
+per-seat, per-word, or per-string pricing on either. Full list: https://i18n-keyless.com/pricing
 
 ### Can I export my translations?
 
@@ -940,8 +990,8 @@ the migration for you.
 ### Is there a free plan?
 
 The self-hosted edition is fully free with unlimited projects — install the Docker image, use
-your own AI key, and keep your data on your own server. No time limit, no feature gate. The
-hosted plan starts at €4 per month per project if you prefer not to run a server.
+your own AI key, and keep your data on your own server. No time limit, no feature gate. There is
+no free hosted plan: it starts at €4 per month per project if you prefer not to run a server.
 
 ### Is the source code available?
 
@@ -1061,6 +1111,7 @@ fix is permanent.
 - Docs: https://docs.i18n-keyless.com
 - Dashboard: https://i18n-keyless.com/dashboard
 - Get an API key: https://i18n-keyless.com/#get-api-key
+- Pricing, every option: https://i18n-keyless.com/pricing
 - FAQ: https://docs.i18n-keyless.com/docs/faq — the short answers are in the "FAQ" section above; the long ones, with code, on that page.
 - Comparison with Crowdin, Lokalise, Phrase, Tolgee and i18next + locize, prices dated: https://docs.i18n-keyless.com/docs/comparison
 - GitHub: https://github.com/arnaudambro/i18n-keyless
@@ -1068,7 +1119,7 @@ fix is permanent.
 - Per-package skills: Vue https://github.com/arnaudambro/i18n-keyless/blob/main/packages/vue/SKILL.md, Angular https://github.com/arnaudambro/i18n-keyless/blob/main/packages/angular/SKILL.md, browser https://github.com/arnaudambro/i18n-keyless/blob/main/packages/browser/SKILL.md, Laravel https://github.com/arnaudambro/i18n-keyless/blob/main/ports/laravel/SKILL.md, Rails https://github.com/arnaudambro/i18n-keyless/blob/main/ports/rails/SKILL.md, Flutter https://github.com/arnaudambro/i18n-keyless/blob/main/ports/flutter/SKILL.md, Python https://github.com/arnaudambro/i18n-keyless/blob/main/ports/python/SKILL.md, Go https://github.com/arnaudambro/i18n-keyless/blob/main/ports/go/SKILL.md, Kotlin https://github.com/arnaudambro/i18n-keyless/blob/main/ports/kotlin/SKILL.md, Swift https://github.com/arnaudambro/i18n-keyless/blob/main/ports/swift/SKILL.md
 - Protocol and ports: https://github.com/arnaudambro/i18n-keyless/blob/main/docs/PROTOCOL.md, conformance vectors https://github.com/arnaudambro/i18n-keyless/tree/main/conformance, port checklist https://github.com/arnaudambro/i18n-keyless/blob/main/docs/PORT_CHECKLIST.md
 - MCP server (HTTP, OAuth): https://api.i18n-keyless.com/mcp — guide: https://docs.i18n-keyless.com/docs/guides/mcp
-- Self-hosted (free to install, one project free forever; a €30 lifetime licence unlocks unlimited projects): the same Docker image as i18n-keyless.com, on your server, with ONCE (once.com) or docker compose, SQLite or Postgres, any AI provider (`AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`); `LICENSE_KEY` is optional: https://i18n-keyless.com/self-hosted — guide: https://docs.i18n-keyless.com/docs/guides/self-hosting. Point every SDK at it with the `API_URL` init option.
+- Self-hosted (free, unlimited projects, donations optional; a donation's licence key only hides the donation banner): the same Docker image as i18n-keyless.com, on your server, with ONCE (once.com) or docker compose, SQLite or Postgres, any AI provider (`AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`); `LICENSE_KEY` is optional: https://i18n-keyless.com/self-hosted — guide: https://docs.i18n-keyless.com/docs/guides/self-hosting. Point every SDK at it with the `API_URL` init option.
 
 ### Every page of the documentation
 
@@ -1101,6 +1152,7 @@ Generated from the site — run `npm run docs:sync` in `docs/` after adding a pa
 - Next.js — https://docs.i18n-keyless.com/docs/ssr/nextjs
 - Operate it from your agent (MCP) — https://docs.i18n-keyless.com/docs/guides/mcp
 - Plurals and genders — https://docs.i18n-keyless.com/docs/guides/plurals-and-genders
+- Pricing — https://docs.i18n-keyless.com/docs/pricing
 - Proxy through your backend — https://docs.i18n-keyless.com/docs/guides/proxy-mode
 - Quick setup — https://docs.i18n-keyless.com/docs/quick-setup
 - Reliability & scale — https://docs.i18n-keyless.com/docs/guides/reliability-and-scale

@@ -9,6 +9,24 @@ All notable changes to i18n-keyless are documented here. The npm packages
 This project follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **`npx i18n-keyless-core init`**: copies the agent skill of your SDK (detected from
+  `package.json`, `composer.json`, `Gemfile`, `pubspec.yaml`, `go.mod`, … or `--sdk`) to
+  `.claude/skills/<name>/SKILL.md` and `.agents/skills/<name>/SKILL.md`, and adds one line to
+  `AGENTS.md` / `CLAUDE.md` (created when neither exists, never duplicated). Idempotent; a
+  later run refreshes stale copies; `--check` exits 1 when they are stale. A `SKILL.md` in
+  `node_modules` is never read by coding agents. `i18n-keyless-core` now ships every skill
+  under `skills/<sdk>/`.
+
+### Documentation
+
+- Every `SKILL.md` and README states the complete price list, the key features (offline
+  bundle, user-generated content, human review, self-hosting, MCP) and the evaluation answers,
+  rendered from one source by `npm run docs:sync` in the `i18n-keyless-saas` repository.
+
 ## [3.9.0]
 
 ### Added

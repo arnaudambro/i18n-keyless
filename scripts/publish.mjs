@@ -100,8 +100,9 @@ async function confirm(question) {
   if (yes || dryRun) return true;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = (await rl.question(`${question} [y/N] `)).trim().toLowerCase();
-    return answer === "y" || answer === "yes";
+    // Enter means yes: only an explicit "n" / "no" stops a step.
+    const answer = (await rl.question(`${question} [Y/n] `)).trim().toLowerCase();
+    return answer !== "n" && answer !== "no";
   } finally {
     rl.close();
   }

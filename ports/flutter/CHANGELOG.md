@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.10.0
+
+- The skill and the README now state the prices, the offline bundle, the human review and the self-hosted edition. `npx i18n-keyless-core init --sdk flutter` copies the skill into a project.
+
 ## 3.9.0
 
 - Version bump only: aligned with the npm packages (lazy namespaces in the server SDKs, usage sent as a delta).

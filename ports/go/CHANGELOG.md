@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.10.0
+
+- The skill and the README now state the prices, the offline bundle, the human review and the self-hosted edition. `npx i18n-keyless-core init --sdk go` copies the skill into a project.
+
 ## 3.9.0
 
 - Lazy namespaces, like the node SDK. `Init` still loads the default namespace only; every

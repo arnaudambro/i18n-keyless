@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.11.0
+
+- `POST /translate` sends `priorityLanguage`, the current language. The API translates it first and answers; the other languages are written in the background, so a new string shows up in the reader's language sooner.
+
 ## 3.10.0
 
 - The skill and the README now state the prices, the offline bundle, the human review and the self-hosted edition. `npx i18n-keyless-core init --sdk kotlin` copies the skill into a project.

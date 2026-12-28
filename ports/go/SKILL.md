@@ -75,7 +75,7 @@ In templates, put `T` in the func map: `{{t .Lang "Welcome to our app"}}`.
   every 10 s, from a timer, carrying the keys recorded since the last successful one. `client.FlushUsage(ctx)` before a script exits;
   `DisableUsage: true` to switch off. `client.Close()` stops the timer and waits for the
   background refetches.
-- A source string is capped at 2000 characters (`context` and `namespace` at 200).
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters).
   Long-form content is one translation per Markdown block of about 1000 characters, with
   the same `context` on every block. https://docs.i18n-keyless.com/docs/guides/long-form-content
 

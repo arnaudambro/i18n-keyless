@@ -76,7 +76,7 @@ client.FlushUsage(ctx); client.Close()                                          
 - Dictionaries are flat per language: two namespaces sharing one source text share one entry.
 - Misses are deduplicated by storage key and origin language (the SDK queue ignores the context).
 - `forceTemporary` in the primary language is sent (the node rule).
-- A source string is capped at 2000 characters (`context` and `namespace` at 200). Long-form content is one translation per Markdown block of about 1000 characters, with the same `context` on every block. https://docs.i18n-keyless.com/docs/guides/long-form-content
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters). Long-form content is one translation per Markdown block of about 1000 characters, with the same `context` on every block. https://docs.i18n-keyless.com/docs/guides/long-form-content
 
 ## API
 

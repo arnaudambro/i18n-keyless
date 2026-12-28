@@ -239,8 +239,8 @@ Available as props on `<T>` and as the options argument of `useTranslation(text,
 ## Long content (blog posts, articles, docs)
 
 Long-form content is **allowed**, but a post is not one translation — it is **one translation
-per block**. A source string is capped at **2000 characters** (`context` and `namespace` at
-200); a longer key is a `400`. That cap is a quality rule, not a storage one: the row is keyed
+per block**. A source string is capped at **2000 characters** (`context` at 1000
+bytes in UTF-8, `namespace` at 200 characters); a longer key is a `400`. That cap is a quality rule, not a storage one: the row is keyed
 by a sha256 of the source text. **Target 1000 characters per block**, 2000 is the reject.
 
 1. **Split the document into Markdown blocks** — a heading, a paragraph, a whole list, a
@@ -358,7 +358,7 @@ const isLang = (l: string): l is Lang => (AVAILABLE_LANGS as readonly string[]).
 - For `react-markdown` and other renderers that block re-renders, key the renderer by the
   resolved translated text.
 - The component is `I18nKeylessText` (aliased `T`) — not `I18nKeyless`.
-- A source string is capped at 2000 characters, `context` and `namespace` at 200. Long-form
+- A source string is capped at 2000 characters, `context` at 1000 bytes in UTF-8, `namespace` at 200 characters. Long-form
   content is fine, but send it block by block, around 1000 characters each — see "Long
   content" above.
 

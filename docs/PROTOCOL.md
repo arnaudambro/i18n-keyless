@@ -193,7 +193,7 @@ backend MAY use them.
 | Case | Status | Body | Source |
 | --- | --- | --- | --- |
 | Missing, unknown, not activated or deactivated API key | `401` | JSON `{ "ok": false, "code": "SERVER_ERROR", "error": "<generic French sentence>" }`: the reason is not in the body | `withBearerToken.ts:37-61`, `errors.ts:75-79` |
-| Invalid `POST /translate` body (zod), empty key, key longer than 2000 characters, context longer than 200, namespace longer than 200, primary language different from the project's | `400` | JSON envelope `{ "ok": false, "error": "<reason>", "data": { "translation": null }, "message": "" }` | `translate.ts:585-608`, `translate-key.ts:102-147` |
+| Invalid `POST /translate` body (zod), empty key, key longer than 2000 characters, context longer than 1000 bytes in UTF-8, namespace longer than 200 characters, primary language different from the project's | `400` | JSON envelope `{ "ok": false, "error": "<reason>", "data": { "translation": null }, "message": "" }` | `translate.ts:585-608`, `translate-key.ts:102-147` |
 | Usage POST whose `primaryLanguage` is not the project's (or the project has none yet) | `400` | same envelope | `translate.ts:473-485` |
 | Project whose stored primary language is not a known code (legacy data) | `400` on the dictionary GETs | envelope with empty `translations` | `translate.ts:306-318`, `391-403` |
 | AI translation of a UGC key into the primary language failed | `500` | envelope | `translate-key.ts:176-185` |
@@ -1012,7 +1012,7 @@ No item remains open.
 | 6 | `POST /translate` response contents | The whole stored row: `languages` holds all 48 codes (v3 client), the primary included, `null` where never translated; flat keys hold the same minus `id`, which is the numeric row id. | `utils/translation-row.ts:30`, `70-108` | 4.1 |
 | 7 | `forceTemporary` semantics | Overwrites the stored cell permanently (the AI never rewrites a non-empty cell); bumps `updated_at`, so the next dictionary fetch returns it. | `service/translate-key.ts:272-297` | 4.1 |
 | 8 | `data.uniqueId` for server runtimes | The counting key: `srv_<22 chars>` for `node` / `react-server`, `anon_<API_KEY>` for a device without id, else the device's own id. The client adopts it only on a device runtime that has no id. | `controllers/translate.ts:297`, `425`; `middlewares/user-count.ts:147-151` | 10.3 |
-| 9 | Key length limit | 2000 characters for the key, 200 for the context, 200 for the namespace; empty key rejected; all `400`. | `service/translate-key.ts:102-126`; `__tests__/translate-post.test.ts:66-102` | 4.1 |
+| 9 | Key length limit | 2000 characters for the key, 1000 bytes in UTF-8 for the context, 200 characters for the namespace; empty key rejected; all `400`. | `service/translate-key.ts:102-126`; `__tests__/translate-post.test.ts:66-102` | 4.1 |
 | 10 | Usage POST: empty map, unknown keys | Empty map accepted (`200`, no write). Unknown keys, unknown namespaces and UGC keys are silent no-ops. `primaryLanguage` must match the project's, else `400`. Keys split at the first `__`. | `controllers/translate.ts:461-545` | 4.4 |
 | 11 | Never-created namespace | Not an error: `200`, `translations: {}`, ETag `W/"0-0-<dialect>-<lang>"`. | `controllers/translate.ts:72-79`, `404-430`; `__tests__/translate-get-lang.test.ts:174` | 4.2 |
 

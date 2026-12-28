@@ -144,7 +144,7 @@ empty replacement leaves the placeholder in place. When two placeholders can mat
 same position (`{{a}}` and `{{a}}x`), `WithReplaceOrdered` names the priority.
 
 The text is not trimmed: what you pass is what is stored and looked up. A source text is
-capped at 2000 characters (`context` and `namespace` at 200) by the API. Long-form content
+capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters) by the API. Long-form content
 is one translation per Markdown block of about 1000 characters, with the same `context` on
 every block of a document: https://docs.i18n-keyless.com/docs/guides/long-form-content
 

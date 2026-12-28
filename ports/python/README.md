@@ -221,7 +221,7 @@ counted like `node`: by its connection, never by a device id). Nothing else, no 
   boot; a dashboard edit reaches a process at its next refetch, after a miss.
 - **`force_temporary` in the primary language sends nothing**, like the client SDKs (the
   node SDK sends it). Pass another language.
-- A source string is capped at 2000 characters (`context` and `namespace` at 200).
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters).
   Long-form content is one translation per Markdown block:
   https://docs.i18n-keyless.com/docs/guides/long-form-content
 

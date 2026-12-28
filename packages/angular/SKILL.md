@@ -217,7 +217,7 @@ const lang = resolveLang(navigator.language, { supported: ["fr", "en"], fallback
 - The published package is built with `ngc` (Ivy partial format), so the default AOT
   `ng build` works. Only a source checkout with no build needs JIT (`"aot": false` in
   `angular.json`), or run `npx ngc -p tsconfig.json` in `packages/angular`.
-- A source string is capped at 2000 characters (`context` and `namespace` at 200). Long-form
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters). Long-form
   content is allowed, but a blog post is one translation **per Markdown block** of about 1000
   characters: keep the Markdown inside each block, give every block of the document the same
   `context` — one very short summary of it — and one `namespace` per document.

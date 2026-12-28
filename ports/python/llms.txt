@@ -82,7 +82,7 @@ Several projects in one process: `client = i18n.I18nKeyless(); client.init(confi
 - A miss blocks the call once per string per process (one round trip, at most 3 × 10 s).
 - One store per process: a dashboard edit reaches a process at its next refetch, which follows a miss.
 - `force_temporary` in the primary language sends nothing (the client SDK rule; the node SDK sends it).
-- A source string is capped at 2000 characters (`context` and `namespace` at 200). Long-form content is one translation **per Markdown block** of about 1000 characters, with the same `context` (a one-sentence summary) on every block and one `namespace` per document. https://docs.i18n-keyless.com/docs/guides/long-form-content
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters). Long-form content is one translation **per Markdown block** of about 1000 characters, with the same `context` (a one-sentence summary) on every block and one `namespace` per document. https://docs.i18n-keyless.com/docs/guides/long-form-content
 
 ## Module
 

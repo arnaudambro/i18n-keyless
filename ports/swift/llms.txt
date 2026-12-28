@@ -144,7 +144,7 @@ Create your own `I18nKeyless()` (not `.shared`) so cases stay isolated. Stub the
 - A dashboard edit reaches cached devices at the next refresh, not instantly.
 - After a language switch, a string with no entry in the new language shows the previous language's text until its translation arrives.
 - Two contexts of the same string in one batch make one `POST /translate`; the second is translated on a later render.
-- A source string is capped at 2000 characters (`context` and `namespace` at 200). Long-form content is one translation **per Markdown block** of about 1000 characters: keep the Markdown inside each block, give every block the same `context` (one short summary of the document) and one `namespace` per document. https://docs.i18n-keyless.com/docs/guides/long-form-content
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters). Long-form content is one translation **per Markdown block** of about 1000 characters: keep the Markdown inside each block, give every block the same `context` (one short summary of the document) and one `namespace` per document. https://docs.i18n-keyless.com/docs/guides/long-form-content
 
 ## Links
 

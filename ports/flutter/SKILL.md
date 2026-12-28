@@ -162,7 +162,7 @@ starts from the seeded cursor. Nothing else changes.
 - `clearStorageAndStore()` keeps the device id: wiping it would bill one more user.
 - The widget is `T`; the inherited widget is `I18nKeyless`; the wrapper is
   `I18nKeylessScope`; the engine is `I18nKeylessClient`.
-- A source string is capped at 2000 characters (`context` and `namespace` at 200). Long-form
+- A source string is capped at 2000 characters (`context` at 1000 bytes in UTF-8, `namespace` at 200 characters). Long-form
   content is allowed, but a blog post is one translation **per Markdown block** of about 1000
   characters: keep the Markdown inside each block, give every block of the document the same
   `context` — one very short summary of it — and one `namespace` per document.

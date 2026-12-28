@@ -9,6 +9,18 @@ All notable changes to i18n-keyless are documented here. The npm packages
 This project follows [Keep a Changelog](https://keepachangelog.com/) and
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **`POST /translate` carries `priorityLanguage`**: the language the reader is waiting for
+  (the current language on a device, the language of the call on a server). The API
+  translates that language first and answers as soon as it is written; the other languages
+  are written in the background. A new key shows up in the reader's language in about the
+  time of one translation instead of 47. Older APIs ignore the field.
+- The node SDK (and the Python and Go ports) now include the language in the key that
+  shares concurrent misses of one key, since the answer may hold the asked language only.
+
 ## [3.10.0] — 2026-12-13
 
 ### Added

@@ -240,6 +240,8 @@ export function translateKey(key: string, store: FetchTranslationParams, options
             languages: config.languages.supported,
             primaryLanguage: config.languages.primary,
             originLanguage: resolveOriginLanguage(options, config),
+            // The language on screen: the API writes it first and answers, then the rest.
+            priorityLanguage: currentLanguage,
             // `count` / `select`: the API writes ICU messages instead of plain text.
             ...resolveMessageFormat(options),
           };

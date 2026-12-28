@@ -612,6 +612,7 @@ const inFlightTranslations = new Map<string, Promise<Partial<Record<Lang, string
 async function fetchTranslationFromApi(
   key: string,
   translationKey: string,
+  currentLanguage: Lang,
   options?: TranslationOptions
 ): Promise<Partial<Record<Lang, string>> | undefined> {
   const config = store.config;
@@ -631,6 +632,9 @@ async function fetchTranslationFromApi(
     // The bulk-fetch dictionaries also index UGC rows by the raw key, so store lookups
     // keep working for every language (identity for originLanguage itself).
     originLanguage: resolveOriginLanguage(options, config),
+    // The language this call renders: the API writes it first and answers without waiting
+    // for the others, so the answer may hold only this language (and the primary one).
+    priorityLanguage: currentLanguage,
     // `count` / `select`: the API writes ICU messages instead of plain text.
     ...resolveMessageFormat(options)
   };
@@ -803,11 +807,13 @@ async function awaitForTranslationFn(
     // would otherwise fire N identical POSTs before the first one comes back and fills the
     // store. `forceTemporary` calls are never shared (they carry a caller-specific value).
     const format = resolveMessageFormat(options);
-    const dedupKey = `${namespace}:${translationKey}:${options?.originLanguage ?? ""}:${format ? JSON.stringify(format) : ""}`;
+    // The language is part of the key: the answer to a `priorityLanguage` POST may hold that
+    // language only, so a caller serving another language must send its own.
+    const dedupKey = `${namespace}:${currentLanguage}:${translationKey}:${options?.originLanguage ?? ""}:${format ? JSON.stringify(format) : ""}`;
     const canDedup = !options?.forceTemporary;
     let request = canDedup ? inFlightTranslations.get(dedupKey) : undefined;
     if (!request) {
-      request = fetchTranslationFromApi(key, translationKey, options);
+      request = fetchTranslationFromApi(key, translationKey, currentLanguage, options);
       if (canDedup) {
         inFlightTranslations.set(dedupKey, request);
         // Both handlers, so a rejection here is never an unhandled one — callers still get

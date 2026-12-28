@@ -83,7 +83,7 @@ def test_miss_posts_and_returns_the_answer_from_languages() -> None:
 
     assert len(transport.posts()) == 1
     body = transport.bodies()[0]
-    assert body == {"key": "Au revoir", "languages": ["fr", "en", "es"], "primaryLanguage": "fr"}
+    assert body == {"key": "Au revoir", "languages": ["fr", "en", "es"], "primaryLanguage": "fr", "priorityLanguage": "en"}
     # The numeric row id is never mistaken for Indonesian.
     assert "Au revoir" not in client.translations("id")
 
@@ -155,6 +155,33 @@ def test_concurrent_misses_of_one_key_share_one_request() -> None:
         thread.join()
     assert results == ["Hello"] * 5
     assert len(transport.posts()) == 1
+
+
+def test_sends_the_call_language_as_priority_language_and_never_shares_a_post_across_languages() -> None:
+    # The API answers a priorityLanguage POST once that language is written: the others may
+    # still be empty. A caller serving `es` must not wait on the `en` caller's answer.
+    gate = threading.Event()
+
+    def by_priority(request: HttpRequest) -> Any:
+        if request.method != "POST" or not request.url.endswith("/translate"):
+            return None
+        gate.wait(5)
+        priority = json.loads(request.body or b"{}")["priorityLanguage"]
+        return json_response(translate_envelope({"fr": "Bonjour", "en": "Hello"} if priority == "en" else {"fr": "Bonjour", "es": "Hola"}))
+
+    transport = FakeTransport(on_request=by_priority)
+    client = make_client(transport)
+    results: Dict[str, str] = {}
+    threads = [threading.Thread(target=lambda lang=lang: results.__setitem__(lang, client.t("Bonjour", lang))) for lang in ("en", "es")]
+    for thread in threads:
+        thread.start()
+    time.sleep(0.05)
+    gate.set()
+    for thread in threads:
+        thread.join()
+    assert results == {"en": "Hello", "es": "Hola"}
+    assert len(transport.posts()) == 2
+    assert sorted(body["priorityLanguage"] for body in transport.bodies()) == ["en", "es"]
 
 
 def test_force_temporary_is_never_shared_and_travels() -> None:

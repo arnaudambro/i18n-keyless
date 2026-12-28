@@ -35,14 +35,14 @@ final class ApiClientTest extends TestCase
     {
         $miss = new Miss('8 heures', 'duration', 'default', ['en']);
         $this->assertSame(
-            ['key' => '8 heures', 'context' => 'duration', 'languages' => ['fr', 'en'], 'primaryLanguage' => 'fr'],
+            ['key' => '8 heures', 'context' => 'duration', 'languages' => ['fr', 'en'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en'],
             $this->client()->translateBody($miss, 'fr', ['fr', 'en'])
         );
 
         // The configured list plus the primary; the locale that missed is never added.
         $plain = new Miss('Bonjour', null, 'checkout', ['es']);
         $this->assertSame(
-            ['key' => 'Bonjour', 'namespace' => 'checkout', 'languages' => ['en', 'fr'], 'primaryLanguage' => 'fr'],
+            ['key' => 'Bonjour', 'namespace' => 'checkout', 'languages' => ['en', 'fr'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'es'],
             $this->client()->translateBody($plain, 'fr', ['en'])
         );
     }

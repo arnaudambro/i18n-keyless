@@ -146,6 +146,9 @@ class Miss:
     unpersisted: bool
     origin_language: Optional[str]
     force_temporary: Optional[Mapping[str, str]]
+    #: The language this call renders, sent as ``priorityLanguage``: the API writes it first
+    #: and answers without waiting for the others.
+    lang: str = ""
 
 
 @dataclass(frozen=True)
@@ -375,7 +378,7 @@ class I18nKeyless:
         forced = bool(force_temporary and force_temporary.get(lang))
         if translation and not forced:
             return Lookup(translation, None)
-        miss = Miss(key, context or None, storage_key, resolved_namespace, unpersisted_namespace, origin, force_temporary)
+        miss = Miss(key, context or None, storage_key, resolved_namespace, unpersisted_namespace, origin, force_temporary, lang)
         return Lookup(translation or key, miss)
 
     def t(
@@ -666,8 +669,10 @@ class I18nKeyless:
         config = self._require_config()
         # Concurrent requests for the same key would otherwise fire N identical POSTs before
         # the first one comes back and fills the store. A `force_temporary` call carries a
-        # caller-specific value and is never shared.
-        dedup_key = f"{miss.namespace}:{miss.storage_key}:{miss.origin_language or ''}"
+        # caller-specific value and is never shared. The language is part of the key: the
+        # answer to a `priorityLanguage` POST may hold that language only, so a caller serving
+        # another language must send its own.
+        dedup_key = f"{miss.namespace}:{miss.lang}:{miss.storage_key}:{miss.origin_language or ''}"
         can_dedup = miss.force_temporary is None
         with self._lock:
             pending = self._in_flight.get(dedup_key) if can_dedup else None
@@ -728,6 +733,10 @@ class I18nKeyless:
             body["forceTemporary"] = dict(miss.force_temporary)
         if miss.origin_language:
             body["originLanguage"] = miss.origin_language
+        # The language this call renders: the API writes it first and answers once it is
+        # written, so the answer may hold only this language (and the primary one).
+        if miss.lang:
+            body["priorityLanguage"] = miss.lang
         response = self.api.translate(body)
         if not response.get("ok"):
             raise TranslationError(response.get("error") or f'i18n-keyless: API request failed for key "{miss.key}"')

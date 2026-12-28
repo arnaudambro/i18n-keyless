@@ -4,7 +4,10 @@ namespace I18nKeyless\Laravel;
 
 /**
  * One source string that had no translation, with the languages it was
- * requested in. Sent to POST /translate once per (namespace, key, context).
+ * requested in. Grouped once per (namespace, key, context) during a request,
+ * then sent to POST /translate once per language (`perLanguage`): the API
+ * answers as soon as the `priorityLanguage` cell is written and may leave the
+ * others empty, so a language never relies on an answer asked for another.
  */
 final class Miss
 {
@@ -30,10 +33,39 @@ final class Miss
         return ($context === null || $context === '') ? $key : "{$key}__{$context}";
     }
 
-    /** Dedupe id: one POST per (namespace, key, context), whatever the languages. */
+    /** Grouping id within a request: one Miss per (namespace, key, context), whatever the languages. */
     public function id(): string
     {
         return $this->namespace.':'.$this->lookupKey();
+    }
+
+    /**
+     * Id of one POST (and of its cross-process claim): the grouping id plus the
+     * languages, so the same key missed in two languages is two POSTs.
+     */
+    public function requestId(): string
+    {
+        return $this->id().'@'.implode(',', $this->langs);
+    }
+
+    /** The language the reader waits for, sent as `priorityLanguage`: the first one requested. */
+    public function priorityLanguage(): ?string
+    {
+        return $this->langs[0] ?? null;
+    }
+
+    /**
+     * One Miss per requested language (itself when it has none or one).
+     *
+     * @return list<self>
+     */
+    public function perLanguage(): array
+    {
+        if (count($this->langs) <= 1) {
+            return [$this];
+        }
+
+        return array_map(fn (string $lang) => new self($this->key, $this->context, $this->namespace, [$lang]), array_values($this->langs));
     }
 
     public function addLang(string $lang): void

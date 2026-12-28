@@ -402,6 +402,13 @@ export interface I18nKeylessRequestBody {
    */
   originLanguage?: Lang;
   /**
+   * The language the reader is waiting for: the device's current language, or the language a
+   * server is rendering this call in. The API translates it first and answers once it is
+   * written; the other languages are written in the background, so the answer may hold only
+   * this language and the primary one. Older APIs ignore it.
+   */
+  priorityLanguage?: Lang;
+  /**
    * Present when the key is rendered with `count`: the row's cells become ICU plural
    * (`cardinal`) or `selectordinal` (`ordinal`) messages on the variable `count`, one branch
    * per CLDR category of each language. Omitted in the regular flow.

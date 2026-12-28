@@ -92,7 +92,7 @@ final class ClientTests: XCTestCase {
         await client.waitForIdle()
         XCTAssertEqual(transport.translates.count, 1)
         XCTAssertTrue(jsonEqual(transport.translates.first?.json, [
-            "key": "Bonjour", "languages": ["fr", "en"], "primaryLanguage": "fr",
+            "key": "Bonjour", "languages": ["fr", "en"], "primaryLanguage": "fr", "priorityLanguage": "en",
         ] as [String: Any]))
         XCTAssertEqual(client.t("Bonjour"), "Hello")
         XCTAssertGreaterThan(client.revision, revision)

@@ -182,6 +182,27 @@ describe("in-flight deduplication", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the call's language as priorityLanguage, and never shares a POST across languages", async () => {
+    const { service, api } = await load();
+    // The API answers a priorityLanguage POST once that language is written: the others
+    // may still be empty. A caller serving `es` must not wait on the `en` caller's answer.
+    const spy = vi.spyOn(api, "fetchTranslation").mockImplementation(async (_url, init) => {
+      const { priorityLanguage } = JSON.parse((init as RequestInit).body as string);
+      const answer = priorityLanguage === "en" ? { en: "Hello" } : { es: "Hola" };
+      return new Promise((r) => setTimeout(() => r(okOne(answer) as never), 20));
+    });
+
+    const results = await Promise.all([
+      service.awaitForTranslation("Bonjour", "en"),
+      service.awaitForTranslation("Bonjour", "es"),
+    ]);
+
+    expect(results).toEqual(["Hello", "Hola"]);
+    expect(spy).toHaveBeenCalledTimes(2);
+    const sent = spy.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string).priorityLanguage);
+    expect(sent.sort()).toEqual(["en", "es"]);
+  });
+
   it("does not share an in-flight request across namespaces", async () => {
     const { service, api } = await load();
     const spy = vi.spyOn(api, "fetchTranslation").mockResolvedValue(okOne({ en: "Hello" }) as never);

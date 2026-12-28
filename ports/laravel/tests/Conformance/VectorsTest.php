@@ -278,6 +278,7 @@ final class VectorsTest extends TestCase
                 $case['input']['key'],
                 $options['context'] ?? null,
                 KeylessTranslator::resolveNamespace($options['namespace'] ?? null, $config['defaultNamespace'] ?? null),
+                [$case['input']['currentLanguage']],
             );
 
             $client->translate([$miss], $config['languages']['primary'], $config['languages']['supported']);

@@ -103,7 +103,8 @@ class BundleTest < I18nKeylessTest::Case
 
     assert_not_requested(:get, %r{.*})
     assert_requested(:post, "#{I18nKeylessTest::API}/translate", times: 1)
-    assert_equal({ "key" => "Au revoir", "languages" => %w[fr en es], "primaryLanguage" => "fr" }, posted_bodies.first)
+    assert_equal({ "key" => "Au revoir", "languages" => %w[fr en es], "primaryLanguage" => "fr", "priorityLanguage" => "en" },
+                 posted_bodies.first)
     assert_equal({ "Bonjour" => "Hello", "Au revoir" => "Goodbye" }, entry("en")[:translations])
     assert_equal CURSOR, entry("en")[:last_refresh], "a POST answer does not move the cursor"
     assert_equal "Goodbye", I18n.t("Au revoir")

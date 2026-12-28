@@ -328,6 +328,7 @@ describe("i18n-keyless store", () => {
           },
           languages: ["en", "fr", "es"],
           primaryLanguage: "en",
+          priorityLanguage: "fr",
         }),
         headers: {
           Authorization: "Bearer test-api-key",
@@ -370,6 +371,7 @@ describe("i18n-keyless store", () => {
           },
           languages: ["en", "fr", "es"],
           primaryLanguage: "en",
+          priorityLanguage: "fr",
         }),
         headers: {
           Authorization: "Bearer test-api-key",
@@ -504,6 +506,7 @@ describe("i18n-keyless store", () => {
             namespace: "checkout",
             languages: ["en", "fr", "es"],
             primaryLanguage: "en",
+            priorityLanguage: "fr",
           }),
         })
       );

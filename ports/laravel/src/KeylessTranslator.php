@@ -277,7 +277,16 @@ final class KeylessTranslator
         if ($misses !== [] && ! $this->canTranslate()) {
             $misses = [];
         }
-        $claimed = array_values(array_filter($misses, fn (Miss $miss) => $this->store->claimMiss($miss)));
+        // One claim (and one POST) per language: the answer to a POST may hold only
+        // its `priorityLanguage`, so a language never waits on another one's POST.
+        $claimed = [];
+        foreach ($misses as $miss) {
+            foreach ($miss->perLanguage() as $one) {
+                if ($this->store->claimMiss($one)) {
+                    $claimed[] = $one;
+                }
+            }
+        }
         if ($claimed !== []) {
             if ($this->queue !== null && $this->queue !== '' && $this->app !== null) {
                 $this->app->make(\Illuminate\Contracts\Bus\Dispatcher::class)->dispatch(
@@ -345,10 +354,11 @@ final class KeylessTranslator
         if ($misses === [] || ! $this->canTranslate()) {
             return;
         }
+        $misses = array_merge(...array_map(fn (Miss $miss) => $miss->perLanguage(), $misses));
         $results = $this->api->translate($misses, $this->primary, $this->languages);
         $touched = [];
         foreach ($misses as $miss) {
-            $translation = $results[$miss->id()] ?? null;
+            $translation = $results[$miss->requestId()] ?? null;
             if ($translation === null) {
                 $this->store->releaseMiss($miss);
                 continue;

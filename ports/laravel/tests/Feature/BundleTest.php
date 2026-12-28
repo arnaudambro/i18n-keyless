@@ -136,7 +136,7 @@ final class BundleTest extends TestCase
         $this->assertSame(0, $this->dictionaryGets());
         $this->assertSame(1, $this->translatePosts());
         Http::assertSent(fn (Request $r) => $r->method() === 'POST'
-            && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+            && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
         $entry = Cache::get($this->dictKey('en'));
         $this->assertSame(['Bonjour' => 'Hello', 'Au revoir' => 'Goodbye'], $entry['translations']);
         $this->assertSame(self::CURSOR, $entry['last_refresh'], 'a POST answer does not move the cursor');

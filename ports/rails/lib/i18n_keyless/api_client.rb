@@ -171,7 +171,12 @@ module I18nKeyless
         # API stores this list as the project's languages (the react SDK sends its
         # required `supported` list the same way).
         "languages" => (Array(languages) + [primary]).uniq,
-        "primaryLanguage" => primary
+        "primaryLanguage" => primary,
+        # The language the reader is waiting for: the first locale this key
+        # missed in. The API translates it first and answers once it is
+        # written; the other cells may still be null in the answer, which is
+        # merged per language (a locale absent from it stays a miss).
+        "priorityLanguage" => miss.langs.first
       }
       body.reject { |_, value| value.nil? || value == "" }
     end

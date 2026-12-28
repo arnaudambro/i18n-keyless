@@ -229,11 +229,12 @@ Request body (`I18nKeylessRequestBody`); a field whose value is absent is not se
 | `languages` | `Lang[]` | `languages.supported`, in config order |
 | `primaryLanguage` | `Lang` | `languages.primary` |
 | `originLanguage` | `Lang`? | the per-call `originLanguage`, **omitted when absent or equal to the primary** |
+| `priorityLanguage` | `Lang` | the language the reader is waiting for: the store's `currentLanguage` on a device, the language of the call on a server. An API that predates it ignores it |
 | `plural` | `"cardinal"` \| `"ordinal"`? | present when the call carries `count`: `"ordinal"` with `ordinal: true`, `"cardinal"` otherwise (section 5.4) |
 | `select` | `Record<string, string>`? | present when the call carries a non-empty `select`: the current value of each variable, as given (section 5.4) |
 
 ```json
-{ "key": "8 heures", "context": "time", "namespace": "checkout", "languages": ["fr", "en", "es"], "primaryLanguage": "fr" }
+{ "key": "8 heures", "context": "time", "namespace": "checkout", "languages": ["fr", "en", "es"], "primaryLanguage": "fr", "priorityLanguage": "en" }
 ```
 
 Server-side rules (`api-express/src/controllers/translate.ts:552-564`,
@@ -253,6 +254,17 @@ Server-side rules (`api-express/src/controllers/translate.ts:552-564`,
   https://docs.i18n-keyless.com/docs/guides/long-form-content
 - An absent `namespace` and an explicit `"default"` are the same bucket (`translate-key.ts:98`).
 - An `originLanguage` equal to `primaryLanguage` is ignored (`translate-key.ts:95-96`).
+- `priorityLanguage` decides what the answer waits for. When it names a cell the call must
+  fill, that language is translated alone and written, the answer leaves, and the other
+  languages are written in the background (in chunks, under a process-wide limit of
+  concurrent model calls). When it names the primary language or a cell already filled, the
+  answer waits for no model call. The answer may therefore hold only the primary language
+  and `priorityLanguage`: a client reads the language it asked for, never another one. When
+  the field is absent, the API uses the language this device last fetched with
+  `GET /translate/<lang>` (same `unique_id`, device runtimes only, in memory); with neither,
+  the answer waits for every language, as before. Each write bumps the project's refresh
+  stamp, so the dictionary fetch that follows sees it (`service/fill-translations.ts`,
+  `service/viewer-language.ts`).
 - The **first** `POST /translate` of a project sets its primary language permanently
   (`translate-key.ts:130-138`). Every later call, and every usage POST, MUST send the same
   `primaryLanguage`, else `400 Invalid primary language: <sent>, expected <stored>`.
@@ -923,7 +935,7 @@ Vectors: `storage-keys.json` (replayed by the wrapper packages).
 | Lazy namespace load (3.9.0) | on a miss of `(namespace, lang)` where the namespace is not `defaultNamespace`, the bundle does not cover the pair, no custom handler is configured and `forceTemporary[lang]` is not set: `GET /translate/<lang>?last_refresh=&namespace=<ns>` once (concurrent callers share it; a known ETag is replayed), merged into the bucket, then the key is looked up again; only a key still missing goes on to `POST /translate`. A failed load marks the language loaded anyway, so the misses POST one by one instead of retrying the GET. The source-language short-circuit runs first and never loads. `loadNamespace(ns, languages?)` runs the same load ahead of time (default: supported minus primary), revalidating a loaded language with its ETag; for `defaultNamespace` it refetches `GET /translate/` into the flat map |
 | Boot | `init` awaits `GET /translate/` for `config.defaultNamespace`, merges every known language; never stores the cursor. With `bundle` (section 7.4): every `(namespace, lang)` of the manifest is loaded and merged first, and the boot fetch is skipped when the manifest covers `defaultNamespace` |
 | Resolution | `awaitForTranslationOrThrow(key, lang, options)`: async. Empty key returns `""`. Primary (or origin) language returns `applyReplace(key)` unless `forceTemporary[lang]` is set. Hit returns `applyReplace(translation)`. Miss: `handleTranslate(key)` when configured, else `POST /translate`, then returns `applyReplace(data.translation[lang] || key)`. `awaitForTranslationOrFallbackToOriginal` is the same resolution but never rejects: a failed POST returns `applyReplace(key)`. `awaitForTranslation` is a deprecated alias of `awaitForTranslationOrThrow`. |
-| Dedupe | in-flight map keyed by `namespace + ":" + storageKey + ":" + (originLanguage ?? "")`, never for `forceTemporary` calls; plus the shared queue's `empty` event refetches `GET /translate/` per recorded namespace |
+| Dedupe | in-flight map keyed by `namespace + ":" + lang + ":" + storageKey + ":" + (originLanguage ?? "") + ":" + format`, never for `forceTemporary` calls. The language is in the key because the answer to a `priorityLanguage` POST may hold that language only; plus the shared queue's `empty` event refetches `GET /translate/` per recorded namespace |
 | Cache after POST | `defaultNamespace`: the flat keys of `data.translation` are merged into the flat map for every known language (unknown keys and empty values dropped). Another namespace: only the languages its bucket already loaded, plus the language of the caller. The flat key `id` is the numeric row id, not Indonesian (section 4.1): see section 15, item 9 |
 | Errors | a failed POST **rejects** with `i18n-keyless: FATAL: awaitForTranslationOrThrow failed for key "<key>". ...` and the original error as `cause`; an unhandled rejection terminates the process by design. `awaitForTranslationOrFallbackToOriginal` swallows the same error after logging it and returns the key |
 | Usage | recorded once per key per UTC day, flushed on a 10000 ms debounce; each POST carries only the entries not sent yet (section 9) |

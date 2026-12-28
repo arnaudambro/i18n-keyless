@@ -433,6 +433,9 @@ class I18nKeylessClient(
         body["languages"] = supported.map { it.code }
         body["primaryLanguage"] = primary.code
         origin?.let { body["originLanguage"] = it.code }
+        // The language on screen: the API writes it first and answers, then the rest. In server
+        // mode this port keeps one client per language, so the current one is the rendered one.
+        body["priorityLanguage"] = current.code
 
         track(queue.add(priority = 1, id = queueId) {
             // A task whose id is already in flight returns at once without a request.

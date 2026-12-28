@@ -1,11 +1,14 @@
 package i18nkeyless
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -205,6 +208,71 @@ func TestRetryThenSuccessOverARealServer(t *testing.T) {
 	c.bg.Wait()
 	if atomic.LoadInt32(&calls) < 2 || len(sleeps) < 1 || sleeps[0] != 500*time.Millisecond {
 		t.Errorf("calls %d, sleeps %v", calls, sleeps)
+	}
+}
+
+// roundTripFunc adapts a function to http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPriorityLanguageIsSentAndNeverSharedAcrossLanguages(t *testing.T) {
+	// The API answers a priorityLanguage POST once that language is written: the others may
+	// still be empty. A caller serving `es` must not wait on the `en` caller's answer.
+	var mu sync.Mutex
+	var sent []string
+	bothIn := make(chan struct{})
+	c, _, _ := newTestClient(t, Config{APIKey: "k"}, newScripted(okAll(nil, "")))
+	c.tr.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		answer := okAll(nil, "")
+		if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/translate") {
+			var body struct {
+				PriorityLanguage string `json:"priorityLanguage"`
+			}
+			_ = json.NewDecoder(req.Body).Decode(&body)
+			mu.Lock()
+			sent = append(sent, body.PriorityLanguage)
+			if len(sent) == 2 {
+				close(bothIn)
+			}
+			mu.Unlock()
+			// Hold the answer until both callers are in flight (or long enough that a shared
+			// POST would have been joined by now).
+			select {
+			case <-bothIn:
+			case <-time.After(200 * time.Millisecond):
+			}
+			if body.PriorityLanguage == "en" {
+				answer = okTranslate(map[string]any{"en": "Hello"})
+			} else {
+				answer = okTranslate(map[string]any{"es": "Hola"})
+			}
+		}
+		raw, _ := json.Marshal(answer.Body)
+		return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{},
+			Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
+	})}
+
+	results := make([]string, 2)
+	var wg sync.WaitGroup
+	for i, lang := range []string{"en", "es"} {
+		wg.Add(1)
+		go func(i int, lang string) {
+			defer wg.Done()
+			results[i] = c.T(context.Background(), "Bonjour", lang)
+		}(i, lang)
+	}
+	wg.Wait()
+	c.bg.Wait()
+
+	if results[0] != "Hello" || results[1] != "Hola" {
+		t.Errorf("results %v, want [Hello Hola]", results)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	sort.Strings(sent)
+	if len(sent) != 2 || sent[0] != "en" || sent[1] != "es" {
+		t.Errorf("priorityLanguage sent: %v, want [en es]", sent)
 	}
 }
 

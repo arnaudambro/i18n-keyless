@@ -35,7 +35,8 @@ class TranslationTest < I18nKeylessTest::Case
     flush
 
     assert_requested(:post, "#{I18nKeylessTest::API}/translate", times: 1)
-    assert_equal({ "key" => "Changer de langue", "languages" => %w[fr en es], "primaryLanguage" => "fr" }, posted_bodies.first)
+    assert_equal({ "key" => "Changer de langue", "languages" => %w[fr en es], "primaryLanguage" => "fr", "priorityLanguage" => "en" },
+                 posted_bodies.first)
     # merged into the cache and into this process: the next lookup hits, no second POST
     assert_equal "Switch language", I18n.t("Changer de langue")
     with_locale(:es) { assert_equal "Cambiar idioma", I18n.t("Changer de langue") }
@@ -101,7 +102,8 @@ class TranslationTest < I18nKeylessTest::Case
     assert_equal "Pay (checkout)", I18nKeyless.t("Payer", namespace: "checkout")
     assert_equal "Panier", I18n.t("Panier", namespace: "checkout")
     flush
-    assert_equal({ "key" => "Panier", "namespace" => "checkout", "languages" => %w[fr en es], "primaryLanguage" => "fr" }, posted_bodies.first)
+    assert_equal({ "key" => "Panier", "namespace" => "checkout", "languages" => %w[fr en es], "primaryLanguage" => "fr", "priorityLanguage" => "en" },
+                 posted_bodies.first)
     stub_dictionary("en", { "Panier" => "Cart" }, namespace: "check out")
     assert_equal "Cart", I18n.t("Panier", namespace: "check out")
     assert_requested(:get, "#{I18nKeylessTest::API}/translate/en?last_refresh=&namespace=check%20out", times: 1)

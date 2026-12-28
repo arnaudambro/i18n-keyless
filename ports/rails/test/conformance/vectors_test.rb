@@ -201,7 +201,8 @@ class VectorsTest < I18nKeylessTest::Case
       stub_request(:post, %r{.*}).to_return(status: 200, body: { ok: true, data: { translation: {} }, error: "", message: "" }.to_json)
       api = client(config["API_KEY"], config["API_URL"] || I18nKeyless::ApiClient::DEFAULT_URL)
       miss = I18nKeyless::Miss.new(c["input"]["key"], options["context"],
-                                   I18nKeyless::Translator.resolve_namespace(options["namespace"], config["defaultNamespace"]))
+                                   I18nKeyless::Translator.resolve_namespace(options["namespace"], config["defaultNamespace"]),
+                                   [c["input"]["currentLanguage"]].compact)
 
       api.translate([miss], config["languages"]["primary"], config["languages"]["supported"])
 

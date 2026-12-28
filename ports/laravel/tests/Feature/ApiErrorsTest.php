@@ -48,7 +48,7 @@ final class ApiErrorsTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(3, $this->translatePosts());
-        $this->assertNull(Cache::get($this->missKey('default:Au revoir')), 'released for a later request');
+        $this->assertNull(Cache::get($this->missKey('default:Au revoir@en')), 'released for a later request');
         Log::shouldHaveReceived('warning')->with('i18n-keyless: translate error for "Au revoir": invalid JSON')->once();
     }
 
@@ -67,7 +67,7 @@ final class ApiErrorsTest extends TestCase
 
         $this->assertSame(1, $this->translatePosts());
         Sleep::assertNeverSlept();
-        $this->assertNull(Cache::get($this->missKey('default:Au revoir')));
+        $this->assertNull(Cache::get($this->missKey('default:Au revoir@en')));
         Log::shouldHaveReceived('warning')->with('i18n-keyless: translate error for "Au revoir": Unauthorized')->once();
 
         __('Au revoir');
@@ -88,7 +88,7 @@ final class ApiErrorsTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(1, $this->translatePosts());
-        $this->assertNull(Cache::get($this->missKey('default:Au revoir')));
+        $this->assertNull(Cache::get($this->missKey('default:Au revoir@en')));
         $this->assertArrayNotHasKey('Au revoir', Cache::get($this->dictKey('en'))['translations']);
         Log::shouldHaveReceived('warning')->with('i18n-keyless: translate error for "Au revoir": quota exceeded')->once();
     }
@@ -122,7 +122,7 @@ final class ApiErrorsTest extends TestCase
 
         Log::shouldHaveReceived('warning')->with('i18n-keyless: Your plan ends soon')->once();
         $this->assertSame([], Cache::get($this->dictKey('en'))['translations']);
-        $this->assertNotNull(Cache::get($this->missKey('default:Au revoir')), 'a successful call keeps its claim');
+        $this->assertNotNull(Cache::get($this->missKey('default:Au revoir@en')), 'a successful call keeps its claim');
     }
 
     public function test_a_stray_request_error_inside_the_pool_fails_the_chunk_without_throwing(): void
@@ -139,8 +139,8 @@ final class ApiErrorsTest extends TestCase
 
         $this->assertSame(0, $this->translatePosts());
         Sleep::assertNeverSlept();
-        $this->assertNull(Cache::get($this->missKey('default:Au revoir')));
-        $this->assertNull(Cache::get($this->missKey('default:À bientôt')));
+        $this->assertNull(Cache::get($this->missKey('default:Au revoir@en')));
+        $this->assertNull(Cache::get($this->missKey('default:À bientôt@en')));
         Log::shouldHaveReceived('warning')
             ->with(\Mockery::on(fn (string $m) => str_starts_with($m, 'i18n-keyless: translate error for "Au revoir": ') && str_contains($m, 'https://api.test/translate')))
             ->once();
@@ -164,8 +164,8 @@ final class ApiErrorsTest extends TestCase
 
         $this->assertSame(0, $this->translatePosts());
         Sleep::assertNeverSlept();
-        $this->assertNull(Cache::get($this->missKey('default:Au revoir')), 'every miss of the chunk is released');
-        $this->assertNull(Cache::get($this->missKey("default:{$broken}")));
+        $this->assertNull(Cache::get($this->missKey('default:Au revoir@en')), 'every miss of the chunk is released');
+        $this->assertNull(Cache::get($this->missKey("default:{$broken}@en")));
         Log::shouldHaveReceived('warning')
             ->with(\Mockery::on(fn (string $m) => str_starts_with($m, 'i18n-keyless: translate error for "Au revoir": ') && str_contains($m, 'UTF-8')))
             ->once();

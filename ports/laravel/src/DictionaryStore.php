@@ -356,6 +356,6 @@ final class DictionaryStore
 
     private function missKey(Miss $miss): string
     {
-        return "{$this->prefix}:{$this->apiKeyHash}:miss:".sha1($miss->id());
+        return "{$this->prefix}:{$this->apiKeyHash}:miss:".sha1($miss->requestId());
     }
 }

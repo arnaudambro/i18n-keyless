@@ -179,15 +179,15 @@ final class ApiClient
      *
      * @param  list<Miss>  $misses
      * @param  list<string>  $languages  the configured languages (the primary is added)
-     * @return array<string, array<string, string>|null> translations by language, keyed by miss id; null when the call failed
+     * @return array<string, array<string, string>|null> translations by language, keyed by `Miss::requestId()`; null when the call failed
      */
     public function translate(array $misses, string $primary, array $languages): array
     {
         $results = [];
         $pending = [];
         foreach ($misses as $miss) {
-            $pending[$miss->id()] = $miss;
-            $results[$miss->id()] = null;
+            $pending[$miss->requestId()] = $miss;
+            $results[$miss->requestId()] = null;
         }
         $errors = [];
         for ($attempt = 1; $attempt <= $this->maxAttempts() && $pending !== []; $attempt++) {
@@ -195,20 +195,20 @@ final class ApiClient
             foreach (array_chunk($pending, max(1, $this->concurrency)) as $chunk) {
                 $responses = $this->postChunk($chunk, $primary, $languages);
                 foreach ($chunk as $miss) {
-                    $outcome = $this->outcome($responses[$miss->id()] ?? new \RuntimeException('no response'));
-                    $errors[$miss->id()] = $outcome['error'];
+                    $outcome = $this->outcome($responses[$miss->requestId()] ?? new \RuntimeException('no response'));
+                    $errors[$miss->requestId()] = $outcome['error'];
                     if ($outcome['action'] === self::ACTION_PARSE_BODY) {
                         $json = self::decodeJson($outcome['response']);
                         if ($json === null) {
-                            $errors[$miss->id()] = 'invalid JSON';
-                            $retry[$miss->id()] = $miss;
+                            $errors[$miss->requestId()] = 'invalid JSON';
+                            $retry[$miss->requestId()] = $miss;
                             continue;
                         }
-                        $results[$miss->id()] = $this->translationFrom($json, $miss);
+                        $results[$miss->requestId()] = $this->translationFrom($json, $miss);
                         continue;
                     }
                     if ($outcome['action'] === self::ACTION_RETRY) {
-                        $retry[$miss->id()] = $miss;
+                        $retry[$miss->requestId()] = $miss;
                         continue;
                     }
                     // fail (or a 304 that makes no sense on a POST): give up on this miss now
@@ -221,7 +221,7 @@ final class ApiClient
             }
         }
         foreach ($pending as $miss) {
-            $this->warn("translate error for \"{$miss->key}\": ".($errors[$miss->id()] ?? 'unknown error'));
+            $this->warn("translate error for \"{$miss->key}\": ".($errors[$miss->requestId()] ?? 'unknown error'));
         }
 
         return $results;
@@ -238,7 +238,7 @@ final class ApiClient
             return $this->http->pool(function (Pool $pool) use ($chunk, $primary, $languages) {
                 $requests = [];
                 foreach ($chunk as $miss) {
-                    $requests[] = $this->configure($pool->as($miss->id()))
+                    $requests[] = $this->configure($pool->as($miss->requestId()))
                         ->post($this->apiUrl.'/translate', $this->translateBody($miss, $primary, $languages));
                 }
 
@@ -247,7 +247,7 @@ final class ApiClient
         } catch (Throwable $e) {
             $responses = [];
             foreach ($chunk as $miss) {
-                $responses[$miss->id()] = $e;
+                $responses[$miss->requestId()] = $e;
             }
 
             return $responses;
@@ -270,6 +270,10 @@ final class ApiClient
             // required `supported` list the same way).
             'languages' => array_values(array_unique(array_merge($languages, [$primary]))),
             'primaryLanguage' => $primary,
+            // The language the reader waits for: the API writes it first and answers
+            // without waiting for the others, so the answer may hold only this
+            // language (and the primary one). One POST per language for that reason.
+            'priorityLanguage' => $miss->priorityLanguage(),
         ];
 
         return array_filter($body, fn ($value) => $value !== null && $value !== '');

@@ -313,7 +313,7 @@ func (c *Client) Translate(ctx context.Context, key, lang string, opts ...Option
 		}
 	}
 
-	byLang, err := c.translateViaAPI(ctx, key, storageKey, namespace, &o)
+	byLang, err := c.translateViaAPI(ctx, key, storageKey, namespace, lang, &o)
 	if err != nil {
 		return o.replaced(key), fmt.Errorf("i18n-keyless: translate failed for key %q: %w", key, err)
 	}
@@ -381,6 +381,10 @@ type translateRequest struct {
 	Languages       []string          `json:"languages"`
 	PrimaryLanguage string            `json:"primaryLanguage"`
 	OriginLanguage  string            `json:"originLanguage,omitempty"`
+	// PriorityLanguage is the language this call renders: the API writes it first and
+	// answers without waiting for the others, so the answer may hold only this language
+	// (and the primary one).
+	PriorityLanguage string `json:"priorityLanguage"`
 }
 
 // translateResponse is the part of the answer this port reads: the row's `languages` map.
@@ -398,9 +402,11 @@ type translateResponse struct {
 // same storage key: a server handling N simultaneous requests would otherwise fire N
 // identical POSTs before the first one fills the store. forceTemporary calls are never
 // shared (they carry a caller-specific value). The origin language is part of the dedupe
-// key because it changes what the API stores.
-func (c *Client) translateViaAPI(ctx context.Context, key, storageKey, namespace string, o *callOptions) (map[string]string, error) {
-	dedupeKey := namespace + ":" + storageKey + ":" + ResolveOriginLanguage(o.originLanguage, c.cfg.Languages.Primary)
+// key because it changes what the API stores. The language is part of it too: the answer
+// to a `priorityLanguage` POST may hold that language only, so a caller serving another
+// language must send its own.
+func (c *Client) translateViaAPI(ctx context.Context, key, storageKey, namespace, lang string, o *callOptions) (map[string]string, error) {
+	dedupeKey := namespace + ":" + lang + ":" + storageKey + ":" + ResolveOriginLanguage(o.originLanguage, c.cfg.Languages.Primary)
 	canDedupe := o.forceTemporary == nil
 
 	c.mu.Lock()
@@ -429,7 +435,7 @@ func (c *Client) translateViaAPI(ctx context.Context, key, storageKey, namespace
 	c.bg.Add(1)
 	go func() {
 		defer c.bg.Done()
-		f.byLang, f.err = c.postTranslate(ctx, key, storageKey, namespace, o)
+		f.byLang, f.err = c.postTranslate(ctx, key, storageKey, namespace, lang, o)
 		close(f.done)
 		c.mu.Lock()
 		if canDedupe {
@@ -466,7 +472,7 @@ func (c *Client) await(ctx context.Context, f *flight) (map[string]string, error
 }
 
 // postTranslate performs the `POST /translate`, bounded by the semaphore.
-func (c *Client) postTranslate(ctx context.Context, key, storageKey, namespace string, o *callOptions) (map[string]string, error) {
+func (c *Client) postTranslate(ctx context.Context, key, storageKey, namespace, lang string, o *callOptions) (map[string]string, error) {
 	select {
 	case c.sem <- struct{}{}:
 	case <-ctx.Done():
@@ -484,6 +490,8 @@ func (c *Client) postTranslate(ctx context.Context, key, storageKey, namespace s
 		Languages:       c.cfg.Languages.Supported,
 		PrimaryLanguage: c.cfg.Languages.Primary,
 		OriginLanguage:  ResolveOriginLanguage(o.originLanguage, c.cfg.Languages.Primary),
+		// The language the reader is waiting for (PROTOCOL.md section 4.1).
+		PriorityLanguage: lang,
 	}
 	if namespace != DefaultNamespace {
 		body.Namespace = namespace

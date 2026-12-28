@@ -26,7 +26,7 @@ final class QueueTest extends TestCase
         $this->app->terminate();
 
         $this->assertSame(1, $this->translatePosts());
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
         $this->assertSame('Goodbye', Cache::get($this->dictKey('en'))['translations']['Au revoir']);
         $this->assertSame('Adiós', Cache::get($this->dictKey('es'))['translations']['Au revoir']);
         $this->assertArrayNotHasKey('fr', array_flip(array_keys(array_filter([Cache::get($this->dictKey('fr'))]))), 'the primary is never stored');
@@ -68,7 +68,7 @@ final class QueueTest extends TestCase
         (new TranslateMissingKeys([['key' => '8 heures', 'context' => 'clock time', 'namespace' => 'checkout', 'langs' => ['en']]]))
             ->handle($this->app->make(KeylessTranslator::class));
 
-        Http::assertSent(fn (Request $r) => $r->data() === ['key' => '8 heures', 'context' => 'clock time', 'namespace' => 'checkout', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+        Http::assertSent(fn (Request $r) => $r->data() === ['key' => '8 heures', 'context' => 'clock time', 'namespace' => 'checkout', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
         $this->assertSame('8 AM', Cache::get($this->dictKey('en', 'checkout'))['translations']['8 heures__clock time']);
         $this->assertSame('8 AM', Cache::get($this->dictKey('es', 'checkout'))['translations']['8 heures__clock time']);
     }

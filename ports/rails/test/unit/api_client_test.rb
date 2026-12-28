@@ -39,8 +39,9 @@ class ApiClientTest < Minitest::Test
   end
 
   def test_translate_body
-    miss = I18nKeyless::Miss.new("8 heures", "time", "checkout")
-    assert_equal({ "key" => "8 heures", "context" => "time", "namespace" => "checkout", "languages" => %w[en es fr], "primaryLanguage" => "fr" },
+    miss = I18nKeyless::Miss.new("8 heures", "time", "checkout", %w[en es])
+    assert_equal({ "key" => "8 heures", "context" => "time", "namespace" => "checkout", "languages" => %w[en es fr], "primaryLanguage" => "fr",
+                   "priorityLanguage" => "en" },
                  @api.translate_body(miss, "fr", %w[en es]))
     assert_equal({ "key" => "Bonjour", "languages" => %w[fr en], "primaryLanguage" => "fr" },
                  @api.translate_body(I18nKeyless::Miss.new("Bonjour"), "fr", %w[fr en]))

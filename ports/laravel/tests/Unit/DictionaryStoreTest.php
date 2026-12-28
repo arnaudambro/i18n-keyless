@@ -123,7 +123,7 @@ final class DictionaryStoreTest extends TestCase
 
         $this->assertTrue($this->store->claimMiss($miss));
         $this->assertFalse($this->store->claimMiss($miss));
-        $this->assertFalse($this->store->claimMiss($sameKeyOtherLang), 'the claim is per (namespace, key, context)');
+        $this->assertTrue($this->store->claimMiss($sameKeyOtherLang), 'the claim is per (namespace, key, context, language): a POST answers its priorityLanguage only');
         $this->assertTrue($this->store->claimMiss($otherContext));
 
         $this->store->releaseMiss($miss);

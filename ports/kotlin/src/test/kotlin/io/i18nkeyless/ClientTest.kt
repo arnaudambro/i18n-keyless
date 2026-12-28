@@ -155,7 +155,12 @@ class ClientTest {
         client.waitForIdle()
         assertEquals(1, transport.translates.size)
         assertEquals(
-            mapOf("key" to "Bonjour", "languages" to listOf("fr", "en"), "primaryLanguage" to "fr"),
+            mapOf(
+                "key" to "Bonjour",
+                "languages" to listOf("fr", "en"),
+                "primaryLanguage" to "fr",
+                "priorityLanguage" to "en",
+            ),
             Json.parse(transport.translates.single().body!!),
         )
         assertEquals(1, transport.dictionaries.size)

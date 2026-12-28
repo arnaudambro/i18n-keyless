@@ -105,7 +105,7 @@ final class TranslationTest extends TestCase
                 && $request->hasHeader('Version', ApiClient::VERSION)
                 && $request->hasHeader('sdk', 'laravel')
                 && $request->hasHeader('Content-Type', 'application/json')
-                && $request->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr'];
+                && $request->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en'];
         });
 
         // The answer is merged into the cache: the next request has it without a fetch.
@@ -139,13 +139,16 @@ final class TranslationTest extends TestCase
         ], $misses);
 
         $this->app->terminate();
-        $this->assertSame(2, $this->translateRequests());
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'context' => 'farewell', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+        // One POST per language: the answer may hold only its priorityLanguage.
+        $this->assertSame(3, $this->translateRequests());
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'es']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Au revoir', 'context' => 'farewell', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
 
         // A second request (same process here) does not POST the same miss again: the cache guard holds.
         __('Au revoir');
         $this->app->terminate();
-        $this->assertSame(2, $this->translateRequests());
+        $this->assertSame(3, $this->translateRequests());
     }
 
     public function test_a_stale_dictionary_is_served_then_revalidated_with_the_etag_and_a_304_keeps_it(): void
@@ -258,8 +261,8 @@ final class TranslationTest extends TestCase
 
         $this->app->terminate();
 
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => '8 heures', 'context' => 'clock time', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => '8 heures', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => '8 heures', 'context' => 'clock time', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => '8 heures', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
         $cacheKey = 'i18n-keyless:'.substr(sha1('test-key'), 0, 8).':dict:default:en';
         $this->assertSame('8 AM', Cache::get($cacheKey)['translations']['8 heures__clock time']);
     }
@@ -562,6 +565,6 @@ final class TranslationTest extends TestCase
         $this->app->terminate();
 
         Http::assertSent(fn (Request $r) => $r->url() === 'https://api.test/translate/en?last_refresh=&namespace=checkout');
-        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Panier', 'namespace' => 'checkout', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr']);
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r->data() === ['key' => 'Panier', 'namespace' => 'checkout', 'languages' => ['fr', 'en', 'es'], 'primaryLanguage' => 'fr', 'priorityLanguage' => 'en']);
     }
 }

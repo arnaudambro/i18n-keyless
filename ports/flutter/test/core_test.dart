@@ -651,12 +651,26 @@ void main() {
         'context': 'durée',
         'languages': ['fr', 'en', 'es'],
         'primaryLanguage': 'fr',
+        'priorityLanguage': 'en',
       });
       final second =
           server.translateBodies.firstWhere((b) => b['key'] == 'Salut');
       expect(second['forceTemporary'], {'en': 'Hi'});
       expect(second['originLanguage'], 'es');
       expect(second.containsKey('namespace'), isFalse);
+    });
+
+    test('priorityLanguage follows the language on screen', () async {
+      final server = FakeServer();
+      final client = await bootClient(server, initWithDefault: Lang.en);
+      await client.setCurrentLanguage(Lang.es);
+      await client.waitForIdle();
+      client.getTranslation('Merci');
+      await client.waitForIdle();
+      expect(
+          server.translateBodies
+              .firstWhere((b) => b['key'] == 'Merci')['priorityLanguage'],
+          'es');
     });
 
     test('defaultNamespace from the config is used and sent', () async {

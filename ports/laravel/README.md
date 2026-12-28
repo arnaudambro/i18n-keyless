@@ -60,8 +60,9 @@ Laravel 11, 12 and 13, PHP >= 8.2.
 3. A string the dictionary does not have is returned as-is (the source text, with `:name`
    placeholders replaced by Laravel), and recorded. The request is never blocked by a miss.
 4. After the response is sent (`app()->terminating`), the recorded strings are sent to
-   `POST /translate` with the configured `languages` (plus the primary), deduplicated by key
-   and context, at most 30 in flight at once, and the answers are merged into the cache. The
+   `POST /translate` with the configured `languages` (plus the primary), deduplicated by key,
+   context and language (one POST per language that missed, with that language as
+   `priorityLanguage`: the API answers once it is written), at most 30 in flight at once, and the answers are merged into the cache. The
    next request has them. Without `I18N_KEYLESS_LANGUAGES` nothing is sent: the API stores
    the list it receives as the project's languages, so an incomplete list would damage every
    other client on the same key. One warning is logged per process.
@@ -225,5 +226,5 @@ resolution, retry decisions, backoff scenarios, dictionary and translate request
 responses. The test is skipped when the vectors directory is absent (standalone checkout).
 
 One deliberate difference from the JavaScript SDKs: misses are deduplicated by key AND
-context (the SDK queue ignores the context), so two contexts of one string on one page are
+context (and language, like the node SDK; the SDK queue ignores the context), so two contexts of one string on one page are
 both translated after that page. Usage analytics follow the node SDK (`sdk: laravel` is a server label with the `node` rules).

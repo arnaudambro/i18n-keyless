@@ -440,7 +440,9 @@ class I18nKeylessClient {
     final existing = _translations[storageKey];
     if (existing != null && existing.isNotEmpty && !forced) return;
 
-    final missId = '${_currentLanguage.code}|$namespace|$storageKey';
+    // The language the reader waits for, captured at the miss like the JS core.
+    final priorityLanguage = _currentLanguage;
+    final missId = '${priorityLanguage.code}|$namespace|$storageKey';
     if (_requestedMisses.contains(missId)) return;
     _requestedMisses.add(missId);
 
@@ -478,6 +480,8 @@ class I18nKeylessClient {
           'primaryLanguage': _primary.code,
           if (_resolveOriginLanguage(options) != null)
             'originLanguage': _resolveOriginLanguage(options)!.code,
+          // The language on screen: the API writes it first and answers, then the rest.
+          'priorityLanguage': priorityLanguage.code,
         };
         final result = await _api!.post(
           Uri.parse('${_apiUrl()}/translate'),

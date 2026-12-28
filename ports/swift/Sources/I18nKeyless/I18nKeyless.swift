@@ -350,6 +350,8 @@ public final class I18nKeyless: @unchecked Sendable {
                 "key": key,
                 "languages": supported.map(\.code),
                 "primaryLanguage": primary.code,
+                // The language on screen: the API writes it first and answers, then the rest.
+                "priorityLanguage": current.code,
             ]
             if let context = options.context { body["context"] = context }
             // Omit the default namespace so the wire format is unchanged for projects that

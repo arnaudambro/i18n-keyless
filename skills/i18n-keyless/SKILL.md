@@ -207,6 +207,14 @@ Available as props on `<T>` and as the options argument of `useTranslation(text,
 
 - `context` — disambiguates meaning. `<T context="clock time">8 heures</T>` vs
   `<T context="duration">8 heures</T>` become two distinct translations.
+  **The AI sees the string and its `context`, nothing else**: not the app, not the screen,
+  not the strings around it. Add a `context` wherever a translator who never saw the app
+  could get it wrong: short strings, buttons (`<T context="back button">Retour</T>` is
+  Back, not Return), abbreviations and counters (`J+3`), and words with a meaning of their
+  own in the product (`écart`, `envie`, `jour d'arrêt` in a quit-smoking app). The context
+  says what THIS string is ("the first day the user stopped the addiction"), not what the
+  app is. A long plain sentence needs none. Write it once and keep it: `context` is part of
+  the row identity, so changing it creates a new translation.
 - `replace` — interpolation. **The keys include the literal delimiters**:
   `<T replace={{ "{name}": user.name }}>Bonjour {name}</T>`.
 - `count` — plurals. Write **one** form with `{count}` where the number goes; every

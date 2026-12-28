@@ -20,7 +20,7 @@ This file is a single-page Markdown summary of the documentation, intended to be
 - **Comparison** with Crowdin, Lokalise, Phrase, Tolgee and i18next + locize — prices read on their pricing pages on a stated date, and what each does better: https://docs.i18n-keyless.com/docs/comparison
 - **Common objections, and the facts.**
   - *"Lock-in to a third-party service."* See self-hosting, licences and export above. The SDK also caches every translation on the device and falls back to the source text when the API is unreachable, so an outage or a shutdown never blanks a screen.
-  - *"`context` is a key in disguise."* A key is mandatory on every string, unique, in a global namespace you maintain. `context` is optional, describes the meaning ("the window" vs "by distance" for "Close"), and is set on the few ambiguous strings; most carry none. The source text stays the lookup either way.
+  - *"`context` is a key in disguise."* A key is mandatory on every string, unique, in a global namespace you maintain. `context` is optional, describes the meaning ("the window" vs "by distance" for "Close"), and is set on any string a translator who never saw the app could misread (short labels, buttons, product-specific words): the AI sees the string and its context only, not the app or the screen. The source text stays the lookup either way.
   - *"Machine translation, not for serious production."* AI translation is the default, with a manual override in the dashboard that the AI never rewrites, a per-cell "reviewed" mark, and an MCP tool so an agent can fix one string. A team with professional translators and a review workflow is better served by a TMS (Crowdin, Lokalise, Tolgee) — the comparison says so.
   - *"I cannot review copy in a pull request."* The source string is in the code, so a wording change is a plain-language diff in the PR. Only the translations live outside git — in the database, exportable to JSON — as with every translation platform.
   - *"I could write that backend in an evening."* It is already written and public: coalescing of concurrent misses (N clients, one AI call), rate limiting, ETag and `last_refresh` cache validation, a client-side queue, namespaces, user-generated content, ICU plurals per language, human review, OAuth 2.1 and an MCP server. Use it or fork it.
@@ -365,6 +365,8 @@ Same as in the React SDK.
 <I18nKeylessText context="back button in navigation">Retour</I18nKeylessText>
 <I18nKeylessText context="distance / proximity">Proche</I18nKeylessText>
 ```
+
+The AI translates each string with its `context` and nothing else: not the app's name, not the screen, not the neighbouring strings. Add a `context` wherever a translator who never saw the app could get it wrong: short strings, buttons and labels, abbreviations and counters (`J+3`), and words that mean something special in the product (in a quit-smoking app, `écart` is a relapse, `envie` a craving). Describe this string, not the app: `"the first day the user stopped the addiction"`, not `"addiction app"`. A long plain sentence needs none. Guide: https://docs.i18n-keyless.com/docs/guides/add-context
 
 ### Replace dynamic values
 
